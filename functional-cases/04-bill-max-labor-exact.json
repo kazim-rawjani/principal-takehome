@@ -1,0 +1,143 @@
+{
+  "meta": {
+    "case_id": "FC-04",
+    "title": "Unbilled labor equal to the remaining bill max",
+    "exercise": "Draft PRJ-A for 2026-04-01 through 2026-04-14. Labor billed to date is 9400.00 against a 10000.00 labor cap. Unbilled labor is 4.0 hours at 150.00. One unbilled expense is outside the cap. Retainer balance is 0.",
+    "today": "2026-04-14",
+    "currency": "USD"
+  },
+  "accounting_periods": [
+    {
+      "period": "2026-03",
+      "start": "2026-03-01",
+      "end": "2026-03-31",
+      "status": "closed"
+    },
+    {
+      "period": "2026-04",
+      "start": "2026-04-01",
+      "end": "2026-04-30",
+      "status": "open"
+    }
+  ],
+  "chart_of_accounts": [
+    {
+      "number": "1100",
+      "name": "Cash",
+      "type": "asset"
+    },
+    {
+      "number": "1200",
+      "name": "Accounts Receivable",
+      "type": "asset"
+    },
+    {
+      "number": "2100",
+      "name": "Sales Tax Payable",
+      "type": "liability"
+    },
+    {
+      "number": "2200",
+      "name": "Client Retainers",
+      "type": "liability"
+    },
+    {
+      "number": "2300",
+      "name": "Unapplied Client Credits",
+      "type": "liability"
+    },
+    {
+      "number": "4000",
+      "name": "Fee Revenue - Labor",
+      "type": "revenue"
+    },
+    {
+      "number": "4100",
+      "name": "Reimbursable Expense Revenue",
+      "type": "revenue"
+    },
+    {
+      "number": "4900",
+      "name": "Billing Adjustments",
+      "type": "contra_revenue"
+    },
+    {
+      "number": "6100",
+      "name": "Merchant Fees",
+      "type": "expense"
+    }
+  ],
+  "tax": {
+    "rate_pct": 8.25,
+    "applies_to": [
+      "expense"
+    ],
+    "note": "Labor is not taxable in this jurisdiction. Reimbursable expenses are."
+  },
+  "client": {
+    "id": "CL-100",
+    "name": "Harbor & Pine Architects",
+    "retainer_balance": 0,
+    "retainer_auto_apply": false
+  },
+  "employees": [
+    {
+      "id": "EMP-1",
+      "name": "A. Rivera",
+      "bill_rate": 150
+    },
+    {
+      "id": "EMP-2",
+      "name": "J. Okafor",
+      "bill_rate": 125
+    }
+  ],
+  "projects": [
+    {
+      "id": "PRJ-A",
+      "name": "Harbor Library Renovation",
+      "client_id": "CL-100",
+      "contract_type": "hourly",
+      "bill_max": {
+        "amount": 10000,
+        "applies_to": "labor"
+      },
+      "labor_billed_to_date": 9400,
+      "billed_history": [
+        {
+          "through": "2026-03-31",
+          "labor": 9400
+        }
+      ]
+    }
+  ],
+  "time_entries": [
+    {
+      "project_id": "PRJ-A",
+      "status": "unbilled",
+      "id": "TE-0401",
+      "date": "2026-04-06",
+      "employee_id": "EMP-1",
+      "hours": 4,
+      "description": "Design development drawings"
+    }
+  ],
+  "expenses": [
+    {
+      "project_id": "PRJ-A",
+      "status": "unbilled",
+      "id": "EX-0401",
+      "date": "2026-04-08",
+      "category": "printing",
+      "cost": 80,
+      "markup_pct": 10
+    }
+  ],
+  "invoices": [],
+  "journal_entries": [],
+  "rules": [
+    "The invoice total must equal the sum of the lines the client sees, plus tax, as printed.",
+    "Retainers are applied to invoices automatically when the client has retainer_auto_apply = true.",
+    "Nothing may be posted into a closed accounting period."
+  ]
+}
