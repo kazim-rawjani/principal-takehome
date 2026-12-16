@@ -96,7 +96,7 @@ describe("line-pricing-service (US1–US4)", () => {
       expect(line.amount).toBe(0);
     });
 
-    it("marks labor taxable only when tax.applies_to includes labor", () => {
+    it("marks labor lines non-taxable even when tax.applies_to includes labor", () => {
       const entry: TimeEntry = {
         id: "TE-1",
         date: "2026-04-01",
@@ -108,7 +108,8 @@ describe("line-pricing-service (US1–US4)", () => {
       };
       expect(
         priceLaborLine(entry, EMP_1, { rate_pct: 5, applies_to: ["labor"] }).taxable
-      ).toBe(true);
+      ).toBe(false);
+      expect(priceLaborLine(entry, EMP_1, EXPENSE_TAX).taxable).toBe(false);
     });
   });
 

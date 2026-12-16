@@ -58,13 +58,13 @@ function formatExpenseCategory(category: string): string {
  *
  * @param entry - Unbilled `TimeEntry` record.
  * @param employee - Owning `Employee` supplying `bill_rate`.
- * @param taxConfig - Workspace sales tax configuration.
+ * @param _taxConfig - Accepted for call-site symmetry. Labor lines are always non-taxable (FR-003), even when `applies_to` includes `"labor"`.
  * @returns Client-visible `InvoiceLine` rounded to 2 decimal places.
  */
 export function priceLaborLine(
   entry: TimeEntry,
   employee: Employee,
-  taxConfig: TaxConfig
+  _taxConfig: TaxConfig
 ): InvoiceLine {
   const writeDownPct = entry.write_down_pct ?? 0;
   const retentionFactor = divDecimalByPowerOf10(
@@ -85,7 +85,7 @@ export function priceLaborLine(
     quantity: entry.hours,
     rate: centsToAmount(netRateCents),
     amount: centsToAmount(amountCents),
-    taxable: taxConfig.applies_to.includes("labor")
+    taxable: false
   };
 }
 

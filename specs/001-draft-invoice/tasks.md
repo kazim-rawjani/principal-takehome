@@ -243,3 +243,10 @@ Task T016: "Multi-expense tax fixture in tests/scenarios/fixtures/multi-expense-
 - [X] T042 Validate numeric bounds (`employee.bill_rate`, `entry.hours`, `entry.write_down_pct`, `expense.cost`, `expense.markup_pct`, `expense.write_down_pct`, `tax.rate_pct`, `project.bill_max.amount`, `project.labor_billed_to_date`, `client.retainer_balance`) inside `DraftInvoiceService.computeDraftInvoice` in `src/services/draft-invoice-service.ts` so invalid values from any custom `InvoicingStore` return structured `INVALID_INPUT` errors instead of throwing or producing invalid amounts, and add unit tests with a stub `InvoicingStore` in `tests/unit/draft-invoice-service.test.ts` per FR-011 (partial)
 - [X] T043 Tighten `validateWorkspace` in `src/store/in-memory-store.ts` to validate enum fields (`TimeEntry.status`, `Expense.status`, `HourlyProject.bill_max.applies_to`, and `TaxConfig.applies_to` elements) and add unit tests in `tests/unit/in-memory-store.test.ts` per data-model.md (partial)
 - [X] T044 Add explicit unit tests for `100%` expense write-down (`$0.00` line amount and `$0.00` tax) in `tests/unit/line-pricing-service.test.ts` and unbilled `start_date - 1`, exact `end_date`, and `end_date + 1` date-boundary filtering in `tests/unit/draft-invoice-service.test.ts` per SC-005 (partial)
+
+---
+
+## Phase 10: Convergence
+
+- [X] T045 Mark every labor invoice line `taxable = false` in `priceLaborLine` and replace the unit test that expects labor to become taxable when `tax.applies_to` includes `"labor"` per FR-003 (contradicts)
+- [X] T046 Add direct unit tests for public `roundPercentOfAmount` in `tests/unit/money.test.ts` per Constitution VI (partial)

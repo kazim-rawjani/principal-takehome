@@ -11,6 +11,7 @@ import {
   mulDecimal,
   parseDecimal,
   roundHalfUpToCents,
+  roundPercentOfAmount,
   subDecimal,
   sumCents
 } from "../../src/lib/money.js";
@@ -81,6 +82,16 @@ describe("money exact BigInt arithmetic", () => {
       expect(roundHalfUpToCents(parseDecimal("-0.005"))).toBe(-1n);
       expect(roundHalfUpToCents(parseDecimal("10"))).toBe(1000n);
       expect(roundHalfUpToCents(parseDecimal("10.5"))).toBe(1050n);
+    });
+  });
+
+  describe("roundPercentOfAmount", () => {
+    it("rounds amount × percent / 100 half-up to integer cents", () => {
+      expect(roundPercentOfAmount(50000, 60)).toBe(3000000n);
+      expect(roundPercentOfAmount(50000, 55)).toBe(2750000n);
+      expect(roundPercentOfAmount(1, 12.5)).toBe(13n);
+      expect(roundPercentOfAmount(0, 60)).toBe(0n);
+      expect(roundPercentOfAmount(50000, 0)).toBe(0n);
     });
   });
 
