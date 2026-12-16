@@ -17,7 +17,7 @@ All entities are JSON-serializable TypeScript types held strictly in memory (`In
 | `chart_of_accounts` | `Account[]` | Chart of accounts definitions. |
 | `tax` | `TaxConfig` | Tax rate and taxable categories. |
 | `client` | `Client` (optional when `clients` supplied) | Fixture-native single-client property (used in root `fixture.json`). At least one of `client` or non-empty `clients` MUST be present. |
-| `clients` | `Client[]` (optional) | Optional multi-client array for scenario fixtures (merged with `client` if both are present, deduplicated by `Client.id`). |
+| `clients` | `Client[]` (optional) | Optional multi-client array for scenario fixtures (merged with `client` if both are present). Identical `Client.id` records are deduplicated. Conflicting name, `retainer_balance`, or `retainer_auto_apply` values for the same id are rejected. |
 | `employees` | `Employee[]` | Staff billing rate directory. |
 | `projects` | `Project[]` | Hourly and fixed-fee project contracts. |
 | `time_entries` | `TimeEntry[]` | Billed and unbilled time entries. |
@@ -91,14 +91,14 @@ All entities are JSON-serializable TypeScript types held strictly in memory (`In
 | `contract_type` | `"fixed_fee"` | Discriminator. |
 | `fee` | `number` | Total contract fee (`50000.00`). Non-negative. |
 | `percent_complete_billed` | `number` | Previously billed percentage (`60`). Range `[0, 100]`. |
-| `billed_to_date` | `number` | Cumulative fixed fee previously billed (`30000.00`). Never mutated by drafting. |
+| `billed_to_date` | `number` | Cumulative fixed fee previously billed (`30000.00`). Non-negative. Must equal `round2(fee × percent_complete_billed / 100)`. Never mutated by drafting. |
 | `percent_complete_current` | `number` | Current authoritative percent complete (`55`). Range `[0, 100]`. |
 | `percent_complete_set_by` | `string` (optional) | Audit note (`"PM, 2026-04-13"`). |
 
 ### `TimeEntry`
 | Field | Type | Validation / Notes |
 |-------|------|--------------------|
-| `id` | `string` | Unique entry ID (`"TE-0401"`). |
+| `id` | `string` | Unique entry ID (`"TE-0401"`). Duplicate ids are rejected. `project_id` and `employee_id` are required non-empty strings. |
 | `date` | `IsoDate` | Work date; filtered inclusively against `[start_date, end_date]`. |
 | `project_id` | `string` | Owning project ID. |
 | `employee_id` | `string` | Must resolve to an existing `Employee`. |
@@ -111,10 +111,10 @@ All entities are JSON-serializable TypeScript types held strictly in memory (`In
 ### `Expense`
 | Field | Type | Validation / Notes |
 |-------|------|--------------------|
-| `id` | `string` | Unique expense ID (`"EX-0401"`). |
+| `id` | `string` | Unique expense ID (`"EX-0401"`). Duplicate ids are rejected. |
 | `date` | `IsoDate` | Expense date; filtered inclusively against `[start_date, end_date]`. |
 | `project_id` | `string` | Owning project ID. |
-| `category` | `string` | Category label (title-cased for line description, e.g., `"printing"` → `"Printing"`). |
+| `category` | `string` | Required non-empty category label (title-cased for line description, e.g., `"printing"` → `"Printing"`). |
 | `cost` | `number` | Non-negative base cost (`80.00`). |
 | `markup_pct` | `number` (optional) | Non-negative markup percentage (`10`); defaults to `0`. |
 | `write_down_pct` | `number` (optional) | Range `[0, 100]`; defaults to `0`. |
@@ -148,11 +148,11 @@ All entities are JSON-serializable TypeScript types held strictly in memory (`In
 ### `Invoice` (Draft / Posted / Voided)
 | Field | Type | Validation / Notes |
 |-------|------|--------------------|
-| `id` | `string` | Sequential ID (`"INV-1042"`, `"INV-1043"`, ...). |
+| `id` | `string` | Unique sequential ID (`"INV-1042"`, `"INV-1043"`, ...), form `INV-<digits>`. Allocated with bigint so ids above `2^53` stay unique. |
 | `client_id` | `string` | Owning client ID (`"CL-100"`). |
 | `project_id` | `string` | Owning project ID (`"PRJ-A"`, `"PRJ-B"`). |
 | `invoice_date` | `IsoDate` | Draft invoice date (defaults to `meta.today`). |
-| `billing_period` | `BillingPeriod` (optional on pre-existing fixture invoices; required on generated drafts) | Preserved so live recalculation on read uses the exact original range. |
+| `billing_period` | `BillingPeriod` (optional on posted or voided fixture invoices; required on drafts) | Preserved so live recalculation on read uses the exact original range. A draft without a valid period is rejected at load and is not returned by `getDraft` or `listDrafts`. |
 | `currency` | `string` | Workspace currency (`"USD"`). |
 | `status` | `"draft" \| "posted" \| "voided"` | Feature `001` creates and queries `"draft"` invoices only. |
 | `lines` | `InvoiceLine[]` | Deterministic order: labor (by date, id), overage adjustment (if any), fixed-fee (if any), expenses (by date, id). |

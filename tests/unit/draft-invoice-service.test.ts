@@ -414,6 +414,47 @@ describe("DraftInvoiceService (US1–US5)", () => {
       expect(posted.ok).toBe(false);
       if (!posted.ok) expect(posted.error.code).toBe("INVOICE_NOT_DRAFT");
     });
+
+    it("returns INVALID_INPUT instead of an incomplete draft when billing_period is missing", () => {
+      const incomplete: Invoice = {
+        id: "INV-9",
+        status: "draft",
+        project_id: "PRJ-A",
+        client_id: "CL-100",
+        invoice_date: "2026-04-14",
+        lines: undefined as unknown as Invoice["lines"],
+        subtotal: undefined as unknown as number,
+        tax: undefined as unknown as number,
+        total: undefined as unknown as number,
+        retainer_applied: undefined as unknown as number,
+        amount_due: undefined as unknown as number,
+        payments: []
+      };
+      const store: InvoicingStore = {
+        getMeta: () => ({ today: "2026-04-14", currency: "USD" }),
+        getTaxConfig: () => ({ rate_pct: 0, applies_to: [] }),
+        getClientById: () => undefined,
+        getProjectById: () => undefined,
+        getEmployeeById: () => undefined,
+        getTimeEntriesByProject: () => [],
+        getExpensesByProject: () => [],
+        allocateNextInvoiceId: () => "INV-1001",
+        saveOrReplaceProjectDraft: () => ({ replacedDraftId: null }),
+        listDraftInvoices: () => [incomplete],
+        getInvoiceById: () => incomplete
+      };
+      const service = new DraftInvoiceService(store);
+
+      expect(() => service.listDrafts()).not.toThrow();
+      const listed = service.listDrafts();
+      expect(listed.ok).toBe(false);
+      if (!listed.ok) expect(listed.error.code).toBe("INVALID_INPUT");
+
+      expect(() => service.getDraft({ invoice_id: "INV-9" })).not.toThrow();
+      const detail = service.getDraft({ invoice_id: "INV-9" });
+      expect(detail.ok).toBe(false);
+      if (!detail.ok) expect(detail.error.code).toBe("INVALID_INPUT");
+    });
   });
 
   describe("Edge cases, custom-store numeric validation (FR-011), and exact line-item money breakdown reconciliation", () => {
@@ -647,6 +688,19 @@ describe("DraftInvoiceService (US1–US5)", () => {
               category: "travel",
               cost: 20,
               write_down_pct: -1,
+              status: "unbilled"
+            }
+          ]
+        }),
+        makeStubStore({
+          timeEntries: [],
+          expenses: [
+            {
+              id: "EX-CAT",
+              date: "2026-04-05",
+              project_id: "PRJ-1",
+              category: 12 as unknown as string,
+              cost: 20,
               status: "unbilled"
             }
           ]

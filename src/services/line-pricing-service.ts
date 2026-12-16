@@ -30,6 +30,7 @@ import {
   mulDecimal,
   parseDecimal,
   roundHalfUpToCents,
+  roundPercentOfAmount,
   subDecimal,
   sumCents,
   type Cents
@@ -220,16 +221,28 @@ export function priceFixedFeeProgress(
       `Fixed-fee project "${project.id}" has out-of-range percent_complete_billed: ${String(project.percent_complete_billed)}.`
     );
   }
+  if (!Number.isFinite(project.billed_to_date) || project.billed_to_date < 0) {
+    return err(
+      "INVALID_INPUT",
+      `Fixed-fee project "${project.id}" has invalid billed_to_date.`,
+      { project_id: project.id, field: "billed_to_date" }
+    );
+  }
 
-  const earnedExact = divDecimalByPowerOf10(
-    mulDecimal(
-      parseDecimal(project.fee),
-      parseDecimal(project.percent_complete_current)
-    ),
-    2
+  const expectedBilledCents = roundPercentOfAmount(
+    project.fee,
+    project.percent_complete_billed
   );
-  const earnedCents = roundHalfUpToCents(earnedExact);
   const billedCents = amountToCents(project.billed_to_date);
+  if (billedCents !== expectedBilledCents) {
+    return err(
+      "INVALID_INPUT",
+      `Fixed-fee project "${project.id}" billed_to_date does not match fee × percent_complete_billed.`,
+      { project_id: project.id, field: "billed_to_date" }
+    );
+  }
+
+  const earnedCents = roundPercentOfAmount(project.fee, project.percent_complete_current);
   const deltaCents = earnedCents - billedCents;
 
   if (deltaCents === 0n) {
@@ -238,9 +251,9 @@ export function priceFixedFeeProgress(
 
   const amount = centsToAmount(deltaCents);
   const label =
-    deltaCents > 0n
-      ? `Fixed fee progress billing (${project.percent_complete_billed}% -> ${project.percent_complete_current}%)`
-      : `Fixed fee progress credit (${project.percent_complete_billed}% -> ${project.percent_complete_current}%)`;
+    project.percent_complete_current < project.percent_complete_billed
+      ? `Fixed fee progress credit (${project.percent_complete_billed}% -> ${project.percent_complete_current}%)`
+      : `Fixed fee progress billing (${project.percent_complete_billed}% -> ${project.percent_complete_current}%)`;
 
   return ok({
     source_id: project.id,

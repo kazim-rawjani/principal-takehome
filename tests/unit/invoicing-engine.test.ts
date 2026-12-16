@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../../src/cli/index.js";
 import type { WorkspaceData } from "../../src/domain/types.js";
@@ -149,5 +150,42 @@ describe("InvoicingEngine facade & CLI adapter", () => {
     const badFixture = runCli(["list-drafts", "--fixture", "does-not-exist.json"]);
     expect(badFixture.exitCode).toBe(1);
     expect(JSON.parse(badFixture.stdout).error.code).toBe("INVALID_WORKSPACE_DATA");
+  });
+
+  it("returns structured JSON instead of throwing when the fixture invoices or expenses are malformed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledgerline-cli-"));
+    try {
+      const nullInvoicePath = join(dir, "null-invoice.json");
+      writeFileSync(
+        nullInvoicePath,
+        JSON.stringify({ ...FIXTURE_DATA, invoices: [null] })
+      );
+      const nullInvoiceRun = runCli(["list-drafts", "--fixture", nullInvoicePath]);
+      expect(nullInvoiceRun.exitCode).toBe(1);
+      expect(JSON.parse(nullInvoiceRun.stdout).error.code).toBe("INVALID_WORKSPACE_DATA");
+
+      const expenses = structuredClone(FIXTURE_DATA.expenses);
+      delete (expenses[0] as { category?: string }).category;
+      const missingCategoryPath = join(dir, "missing-category.json");
+      writeFileSync(
+        missingCategoryPath,
+        JSON.stringify({ ...FIXTURE_DATA, expenses })
+      );
+      const missingCategoryRun = runCli([
+        "draft",
+        "--fixture",
+        missingCategoryPath,
+        "--input",
+        JSON.stringify({
+          project_id: "PRJ-A",
+          start_date: "2026-04-01",
+          end_date: "2026-04-30"
+        })
+      ]);
+      expect(missingCategoryRun.exitCode).toBe(1);
+      expect(JSON.parse(missingCategoryRun.stdout).error.code).toBe("INVALID_WORKSPACE_DATA");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

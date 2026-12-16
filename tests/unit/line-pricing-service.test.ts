@@ -344,6 +344,34 @@ describe("line-pricing-service (US1–US4)", () => {
       expect(errRes.ok).toBe(false);
       if (!errRes.ok) expect(errRes.error.code).toBe("INVALID_INPUT");
     });
+
+    it("rejects a negative or out-of-sync billed_to_date before printing a line", () => {
+      const base: FixedFeeProject = {
+        id: "PRJ-B",
+        name: "Pine Street Masterplan",
+        client_id: "CL-100",
+        contract_type: "fixed_fee",
+        fee: 50000,
+        percent_complete_billed: 60,
+        billed_to_date: 30000,
+        percent_complete_current: 55
+      };
+
+      const negative = priceFixedFeeProgress({ ...base, billed_to_date: -2500 });
+      expect(negative.ok).toBe(false);
+      if (!negative.ok) expect(negative.error.code).toBe("INVALID_INPUT");
+
+      const mismatched = priceFixedFeeProgress({
+        ...base,
+        percent_complete_current: 60,
+        billed_to_date: 29000
+      });
+      expect(mismatched.ok).toBe(false);
+      if (!mismatched.ok) {
+        expect(mismatched.error.message).toContain("billed_to_date");
+        expect(mismatched.error.message).not.toContain("{");
+      }
+    });
   });
 
   describe("computeInvoiceTax", () => {

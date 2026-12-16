@@ -19,9 +19,18 @@ import type {
   WorkspaceMeta
 } from "../domain/types.js";
 import { isValidIsoDate } from "../lib/dates.js";
+import { amountToCents, roundPercentOfAmount } from "../lib/money.js";
 import type { InvoicingStore, SaveDraftResult } from "./invoicing-store.js";
 
 const INVOICE_ID_PATTERN = /^INV-(\d+)$/;
+/** Digit cap so sequence parsing stays exact without allocating unbounded BigInts. */
+const MAX_INVOICE_SEQ_DIGITS = 40;
+const INVOICE_LINE_KINDS = new Set([
+  "labor",
+  "expense",
+  "fixed_fee",
+  "overage_adjustment"
+]);
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -33,6 +42,152 @@ function isNonNegativeFinite(value: unknown): value is number {
 
 function isPercentageInRange(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function clientBillingKey(client: Client): string {
+  return [
+    client.name,
+    String(client.retainer_balance ?? 0),
+    String(client.retainer_auto_apply ?? false)
+  ].join("\0");
+}
+
+function validateInvoices(invoices: unknown): ServiceResult<void> {
+  if (invoices === undefined) {
+    return ok(undefined);
+  }
+  if (!Array.isArray(invoices)) {
+    return err("INVALID_WORKSPACE_DATA", "Workspace invoices must be an array when provided.");
+  }
+
+  const seenIds = new Set<string>();
+  for (let index = 0; index < invoices.length; index += 1) {
+    const invoice = invoices[index] as Invoice | null;
+    if (!invoice || typeof invoice !== "object") {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invoice at index ${index} must be an object.`
+      );
+    }
+    if (!isNonEmptyString(invoice.id) || !INVOICE_ID_PATTERN.test(invoice.id)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invoice at index ${index} must have an id of the form INV-<digits>.`
+      );
+    }
+    const digits = INVOICE_ID_PATTERN.exec(invoice.id)![1]!;
+    if (digits.length > MAX_INVOICE_SEQ_DIGITS) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invoice ${invoice.id} exceeds the ${MAX_INVOICE_SEQ_DIGITS}-digit sequence limit.`
+      );
+    }
+    if (seenIds.has(invoice.id)) {
+      return err("INVALID_WORKSPACE_DATA", `Duplicate invoice id ${invoice.id}.`);
+    }
+    seenIds.add(invoice.id);
+
+    if (invoice.status !== "draft" && invoice.status !== "posted" && invoice.status !== "voided") {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} has an invalid status.`);
+    }
+    if (!isNonEmptyString(invoice.client_id) || !isNonEmptyString(invoice.project_id)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invoice ${invoice.id} is missing client_id or project_id.`
+      );
+    }
+    if (!isValidIsoDate(invoice.invoice_date)) {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} has an invalid invoice_date.`);
+    }
+    if (invoice.currency !== undefined && typeof invoice.currency !== "string") {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} has an invalid currency.`);
+    }
+
+    const period = invoice.billing_period;
+    if (invoice.status === "draft") {
+      if (
+        !period ||
+        !isValidIsoDate(period.start_date) ||
+        !isValidIsoDate(period.end_date) ||
+        period.start_date > period.end_date
+      ) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Draft invoice ${invoice.id} requires a valid billing_period.`
+        );
+      }
+    } else if (
+      period !== undefined &&
+      (!isValidIsoDate(period.start_date) ||
+        !isValidIsoDate(period.end_date) ||
+        period.start_date > period.end_date)
+    ) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invoice ${invoice.id} has an invalid billing_period.`
+      );
+    }
+
+    if (!Array.isArray(invoice.lines)) {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} is missing a lines array.`);
+    }
+    for (let lineIndex = 0; lineIndex < invoice.lines.length; lineIndex += 1) {
+      const line = invoice.lines[lineIndex];
+      if (!line || typeof line !== "object") {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Invoice ${invoice.id} line ${lineIndex} must be an object.`
+        );
+      }
+      if (!(line.source_id === null || typeof line.source_id === "string")) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Invoice ${invoice.id} line ${lineIndex} has an invalid source_id.`
+        );
+      }
+      if (typeof line.kind !== "string" || !INVOICE_LINE_KINDS.has(line.kind)) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Invoice ${invoice.id} line ${lineIndex} has an invalid kind.`
+        );
+      }
+      if (
+        typeof line.description !== "string" ||
+        !isFiniteNumber(line.quantity) ||
+        !isFiniteNumber(line.rate) ||
+        !isFiniteNumber(line.amount) ||
+        typeof line.taxable !== "boolean"
+      ) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Invoice ${invoice.id} line ${lineIndex} has invalid description, quantity, rate, amount, or taxable.`
+        );
+      }
+    }
+
+    if (
+      !isFiniteNumber(invoice.subtotal) ||
+      !isFiniteNumber(invoice.tax) ||
+      !isFiniteNumber(invoice.total) ||
+      !isFiniteNumber(invoice.retainer_applied) ||
+      !isFiniteNumber(invoice.amount_due)
+    ) {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} has invalid money totals.`);
+    }
+    if (!Array.isArray(invoice.payments)) {
+      return err("INVALID_WORKSPACE_DATA", `Invoice ${invoice.id} payments must be an array.`);
+    }
+  }
+
+  return ok(undefined);
 }
 
 function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
@@ -74,11 +229,14 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
     );
   }
 
-  const seenClientIds = new Set<string>();
+  const seenClientKeys = new Map<string, string>();
   const clients: Client[] = [];
   for (const client of rawClients) {
-    if (!client || typeof client.id !== "string" || client.id.trim().length === 0) {
+    if (!client || !isNonEmptyString(client.id)) {
       return err("INVALID_WORKSPACE_DATA", "Every client must have a non-empty string id.");
+    }
+    if (typeof client.name !== "string") {
+      return err("INVALID_WORKSPACE_DATA", `Client ${client.id} is missing a string name.`);
     }
     if (
       client.retainer_balance !== undefined &&
@@ -86,7 +244,7 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
     ) {
       return err(
         "INVALID_WORKSPACE_DATA",
-        `Client ${client.id} has invalid retainer_balance: ${String(client.retainer_balance)}.`
+        `Client ${client.id} has an invalid retainer_balance.`
       );
     }
     if (
@@ -98,27 +256,56 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
         `Client ${client.id} has non-boolean retainer_auto_apply.`
       );
     }
-    if (!seenClientIds.has(client.id)) {
-      seenClientIds.add(client.id);
+    const billingKey = clientBillingKey(client);
+    const previous = seenClientKeys.get(client.id);
+    if (previous === undefined) {
+      seenClientKeys.set(client.id, billingKey);
       clients.push(client);
+    } else if (previous !== billingKey) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Client ${client.id} is defined more than once with conflicting name, retainer_balance, or retainer_auto_apply.`
+      );
     }
   }
 
   if (!Array.isArray(data.employees)) {
     return err("INVALID_WORKSPACE_DATA", "Workspace employees must be an array.");
   }
+  const seenEmployeeIds = new Set<string>();
   for (const emp of data.employees) {
-    if (!emp || typeof emp.id !== "string" || !isNonNegativeFinite(emp.bill_rate)) {
-      return err("INVALID_WORKSPACE_DATA", `Invalid employee record: ${JSON.stringify(emp)}`);
+    if (!emp || !isNonEmptyString(emp.id) || typeof emp.name !== "string" || !isNonNegativeFinite(emp.bill_rate)) {
+      const id = emp && isNonEmptyString(emp.id) ? emp.id : null;
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        id
+          ? `Employee ${id} has an invalid name or bill_rate.`
+          : "An employee record is missing a non-empty string id or has an invalid name or bill_rate."
+      );
     }
+    if (seenEmployeeIds.has(emp.id)) {
+      return err("INVALID_WORKSPACE_DATA", `Duplicate employee id ${emp.id}.`);
+    }
+    seenEmployeeIds.add(emp.id);
   }
 
   if (!Array.isArray(data.projects)) {
     return err("INVALID_WORKSPACE_DATA", "Workspace projects must be an array.");
   }
+  const seenProjectIds = new Set<string>();
   for (const project of data.projects) {
-    if (!project || typeof project.id !== "string" || typeof project.client_id !== "string") {
-      return err("INVALID_WORKSPACE_DATA", `Invalid project record: ${JSON.stringify(project)}`);
+    if (!project || !isNonEmptyString(project.id) || !isNonEmptyString(project.client_id)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        "A project record is missing a non-empty string id or client_id."
+      );
+    }
+    if (seenProjectIds.has(project.id)) {
+      return err("INVALID_WORKSPACE_DATA", `Duplicate project id ${project.id}.`);
+    }
+    seenProjectIds.add(project.id);
+    if (typeof project.name !== "string") {
+      return err("INVALID_WORKSPACE_DATA", `Project ${project.id} is missing a string name.`);
     }
     if (project.contract_type === "hourly") {
       if (!isNonNegativeFinite(project.labor_billed_to_date)) {
@@ -142,18 +329,30 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
         !isNonNegativeFinite(project.fee) ||
         !isPercentageInRange(project.percent_complete_billed) ||
         !isPercentageInRange(project.percent_complete_current) ||
-        typeof project.billed_to_date !== "number" ||
-        !Number.isFinite(project.billed_to_date)
+        !isNonNegativeFinite(project.billed_to_date)
       ) {
         return err(
           "INVALID_WORKSPACE_DATA",
-          `Fixed-fee project ${project.id} has invalid fee or percent_complete fields.`
+          `Fixed-fee project ${project.id} has invalid fee, percent_complete, or billed_to_date.`
+        );
+      }
+      const expectedBilled = roundPercentOfAmount(
+        project.fee,
+        project.percent_complete_billed
+      );
+      if (amountToCents(project.billed_to_date) !== expectedBilled) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Fixed-fee project ${project.id} billed_to_date does not match fee × percent_complete_billed.`
         );
       }
     } else {
+      const projectId = (project as { id?: unknown }).id;
       return err(
         "INVALID_WORKSPACE_DATA",
-        `Project ${String((project as { id?: unknown }).id)} has unsupported contract_type.`
+        isNonEmptyString(projectId)
+          ? `Project ${projectId} has an unsupported contract_type.`
+          : "A project record has an unsupported contract_type."
       );
     }
   }
@@ -161,40 +360,65 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
   if (!Array.isArray(data.time_entries)) {
     return err("INVALID_WORKSPACE_DATA", "Workspace time_entries must be an array.");
   }
+  const seenTimeEntryIds = new Set<string>();
   for (const te of data.time_entries) {
+    const entryId = te && isNonEmptyString(te.id) ? te.id : "(missing id)";
     if (
       !te ||
-      typeof te.id !== "string" ||
+      !isNonEmptyString(te.id) ||
+      !isNonEmptyString(te.project_id) ||
+      !isNonEmptyString(te.employee_id) ||
+      typeof te.description !== "string" ||
       !isValidIsoDate(te.date) ||
       !isNonNegativeFinite(te.hours) ||
       (te.status !== "unbilled" && te.status !== "billed") ||
-      (te.write_down_pct !== undefined && !isPercentageInRange(te.write_down_pct))
+      (te.write_down_pct !== undefined && !isPercentageInRange(te.write_down_pct)) ||
+      (te.invoice_id !== undefined && typeof te.invoice_id !== "string")
     ) {
       return err(
         "INVALID_WORKSPACE_DATA",
-        `Invalid time entry ${String(te?.id)}: check date, hours, status, and write_down_pct.`
+        `Invalid time entry ${entryId}: check id, project_id, employee_id, date, hours, description, status, and write_down_pct.`
       );
     }
+    if (seenTimeEntryIds.has(te.id)) {
+      return err("INVALID_WORKSPACE_DATA", `Duplicate time entry id ${te.id}.`);
+    }
+    seenTimeEntryIds.add(te.id);
   }
 
   if (!Array.isArray(data.expenses)) {
     return err("INVALID_WORKSPACE_DATA", "Workspace expenses must be an array.");
   }
+  const seenExpenseIds = new Set<string>();
   for (const ex of data.expenses) {
+    const expenseId = ex && isNonEmptyString(ex.id) ? ex.id : "(missing id)";
     if (
       !ex ||
-      typeof ex.id !== "string" ||
+      !isNonEmptyString(ex.id) ||
+      !isNonEmptyString(ex.project_id) ||
+      typeof ex.category !== "string" ||
+      ex.category.trim().length === 0 ||
       !isValidIsoDate(ex.date) ||
       !isNonNegativeFinite(ex.cost) ||
       (ex.status !== "unbilled" && ex.status !== "billed") ||
       (ex.markup_pct !== undefined && !isNonNegativeFinite(ex.markup_pct)) ||
-      (ex.write_down_pct !== undefined && !isPercentageInRange(ex.write_down_pct))
+      (ex.write_down_pct !== undefined && !isPercentageInRange(ex.write_down_pct)) ||
+      (ex.invoice_id !== undefined && typeof ex.invoice_id !== "string")
     ) {
       return err(
         "INVALID_WORKSPACE_DATA",
-        `Invalid expense ${String(ex?.id)}: check date, cost, status, markup_pct, and write_down_pct.`
+        `Invalid expense ${expenseId}: check id, project_id, date, category, cost, status, markup_pct, and write_down_pct.`
       );
     }
+    if (seenExpenseIds.has(ex.id)) {
+      return err("INVALID_WORKSPACE_DATA", `Duplicate expense id ${ex.id}.`);
+    }
+    seenExpenseIds.add(ex.id);
+  }
+
+  const invoiceValidation = validateInvoices(data.invoices);
+  if (!invoiceValidation.ok) {
+    return invoiceValidation;
   }
 
   return ok(clients);
@@ -213,7 +437,8 @@ export class InMemoryInvoicingStore implements InvoicingStore {
   private readonly timeEntries: TimeEntry[];
   private readonly expenses: Expense[];
   private readonly invoices: Invoice[];
-  private nextInvoiceSeq: number;
+  private readonly usedInvoiceIds: Set<string>;
+  private nextInvoiceSeq: bigint;
 
   private constructor(data: WorkspaceData, normalizedClients: Client[]) {
     this.meta = clone(data.meta);
@@ -230,18 +455,20 @@ export class InMemoryInvoicingStore implements InvoicingStore {
     this.timeEntries = clone(data.time_entries);
     this.expenses = clone(data.expenses);
     this.invoices = clone(data.invoices ?? []);
+    this.usedInvoiceIds = new Set(this.invoices.map((inv) => inv.id));
 
-    let maxSeq = 1000;
+    let maxSeq = 1000n;
     for (const inv of this.invoices) {
       const match = INVOICE_ID_PATTERN.exec(inv.id);
-      if (match) {
-        const num = Number.parseInt(match[1]!, 10);
-        if (num > maxSeq) {
-          maxSeq = num;
-        }
+      if (!match || match[1]!.length > MAX_INVOICE_SEQ_DIGITS) {
+        continue;
+      }
+      const num = BigInt(match[1]!);
+      if (num > maxSeq) {
+        maxSeq = num;
       }
     }
-    this.nextInvoiceSeq = maxSeq + 1;
+    this.nextInvoiceSeq = maxSeq + 1n;
   }
 
   /**
@@ -304,8 +531,13 @@ export class InMemoryInvoicingStore implements InvoicingStore {
 
   /** @inheritdoc */
   public allocateNextInvoiceId(): string {
-    const id = `INV-${this.nextInvoiceSeq}`;
-    this.nextInvoiceSeq += 1;
+    let id = `INV-${this.nextInvoiceSeq.toString()}`;
+    while (this.usedInvoiceIds.has(id)) {
+      this.nextInvoiceSeq += 1n;
+      id = `INV-${this.nextInvoiceSeq.toString()}`;
+    }
+    this.usedInvoiceIds.add(id);
+    this.nextInvoiceSeq += 1n;
     return id;
   }
 
@@ -320,7 +552,20 @@ export class InMemoryInvoicingStore implements InvoicingStore {
       this.invoices.splice(existingIndex, 1);
     }
     this.invoices.push(clone(draft));
+    this.noteInvoiceId(draft.id);
     return { replacedDraftId };
+  }
+
+  private noteInvoiceId(invoiceId: string): void {
+    this.usedInvoiceIds.add(invoiceId);
+    const match = INVOICE_ID_PATTERN.exec(invoiceId);
+    if (!match || match[1]!.length > MAX_INVOICE_SEQ_DIGITS) {
+      return;
+    }
+    const num = BigInt(match[1]!);
+    if (num >= this.nextInvoiceSeq) {
+      this.nextInvoiceSeq = num + 1n;
+    }
   }
 
   /** @inheritdoc */

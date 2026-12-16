@@ -52,6 +52,17 @@ function isPercentageInRange(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+function isReviewableBillingPeriod(
+  period: BillingPeriod | undefined
+): period is BillingPeriod {
+  return (
+    period !== undefined &&
+    isValidIsoDate(period.start_date) &&
+    isValidIsoDate(period.end_date) &&
+    period.start_date <= period.end_date
+  );
+}
+
 /** Application service responsible for Feature `001-draft-invoice` workflows. */
 export class DraftInvoiceService {
   /**
@@ -172,19 +183,24 @@ export class DraftInvoiceService {
     const summaries: DraftInvoiceSummary[] = [];
 
     for (const saved of savedDrafts) {
-      let liveDraft = saved;
-      if (saved.billing_period) {
-        const recalc = this.computeDraftInvoice(
-          saved.project_id,
-          saved.billing_period,
-          saved.invoice_date,
-          saved.id
+      if (!isReviewableBillingPeriod(saved.billing_period)) {
+        return err(
+          "INVALID_INPUT",
+          `Draft "${saved.id}" is missing a valid billing_period and cannot be recalculated.`,
+          { invoice_id: saved.id, field: "billing_period" }
         );
-        if (!recalc.ok) {
-          return recalc;
-        }
-        liveDraft = recalc.data;
       }
+
+      const recalc = this.computeDraftInvoice(
+        saved.project_id,
+        saved.billing_period,
+        saved.invoice_date,
+        saved.id
+      );
+      if (!recalc.ok) {
+        return recalc;
+      }
+      const liveDraft = recalc.data;
 
       summaries.push({
         id: liveDraft.id,
@@ -242,8 +258,12 @@ export class DraftInvoiceService {
       );
     }
 
-    if (!found.billing_period) {
-      return ok({ invoice: found });
+    if (!isReviewableBillingPeriod(found.billing_period)) {
+      return err(
+        "INVALID_INPUT",
+        `Draft "${found.id}" is missing a valid billing_period and cannot be reviewed.`,
+        { invoice_id: found.id, field: "billing_period" }
+      );
     }
 
     const recalc = this.computeDraftInvoice(
@@ -402,6 +422,13 @@ export class DraftInvoiceService {
       .sort(compareByDateThenId);
 
     for (const expense of eligibleExpenses) {
+      if (typeof expense.category !== "string" || expense.category.trim().length === 0) {
+        return err(
+          "INVALID_INPUT",
+          `Expense "${expense.id}" has an invalid category.`,
+          { expense_id: expense.id, field: "category" }
+        );
+      }
       if (!isNonNegativeFinite(expense.cost)) {
         return err(
           "INVALID_INPUT",

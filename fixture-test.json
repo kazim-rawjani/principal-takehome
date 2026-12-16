@@ -92,6 +92,7 @@
       "subtotal": 1055.00,
       "tax": 4.54,
       "total": 1059.54,
+      "retainer_applied": 200.00,
       "amount_due": 859.54,
       "payments": []
     }

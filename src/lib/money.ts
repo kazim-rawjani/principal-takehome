@@ -166,6 +166,21 @@ export function roundHalfUpToCents(value: Decimal): Cents {
 }
 
 /**
+ * Rounds `amount * (percent / 100)` to integer cents using half-away-from-zero.
+ * Shared by fixed-fee progress billing and workspace validation so
+ * `billed_to_date` is checked against the same cent value the invoice uses.
+ *
+ * @param amount - Non-negative major-unit amount (for example a contract fee).
+ * @param percent - Percentage in the `0..100` range.
+ * @returns Exact integer cents.
+ */
+export function roundPercentOfAmount(amount: number, percent: number): Cents {
+  return roundHalfUpToCents(
+    divDecimalByPowerOf10(mulDecimal(parseDecimal(amount), parseDecimal(percent)), 2)
+  );
+}
+
+/**
  * Converts a finite monetary amount (number or string) to exact integer `Cents`
  * rounded half-away-from-zero to 2 decimal places.
  *

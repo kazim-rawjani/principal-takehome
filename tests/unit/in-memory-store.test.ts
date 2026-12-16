@@ -150,6 +150,114 @@ describe("InMemoryInvoicingStore", () => {
     if (!r7.ok) expect(r7.error.code).toBe("INVALID_WORKSPACE_DATA");
   });
 
+  it("rejects conflicting identities, incomplete invoices, and unsafe fixed-fee balances", () => {
+    const conflictingClient = structuredClone(FIXTURE_DATA);
+    conflictingClient.clients = [
+      {
+        id: "CL-100",
+        name: "Other Client",
+        retainer_balance: 0,
+        retainer_auto_apply: false
+      }
+    ];
+    const clientResult = InMemoryInvoicingStore.fromWorkspaceData(conflictingClient);
+    expect(clientResult.ok).toBe(false);
+    if (!clientResult.ok) {
+      expect(clientResult.error.message).toContain("conflicting");
+      expect(clientResult.error.message).not.toContain("Other Client");
+    }
+
+    const identicalClient = structuredClone(FIXTURE_DATA);
+    identicalClient.clients = [structuredClone(FIXTURE_DATA.client!)];
+    const identicalResult = InMemoryInvoicingStore.fromWorkspaceData(identicalClient);
+    expect(identicalResult.ok).toBe(true);
+    if (identicalResult.ok) {
+      expect(identicalResult.data.getClientById("CL-100")?.retainer_auto_apply).toBe(true);
+    }
+
+    const leakedEmployee = structuredClone(FIXTURE_DATA);
+    const employee = leakedEmployee.employees[0] as { bill_rate: number; ssn?: string };
+    employee.bill_rate = -1;
+    employee.ssn = "123-45-6789";
+    const employeeResult = InMemoryInvoicingStore.fromWorkspaceData(leakedEmployee);
+    expect(employeeResult.ok).toBe(false);
+    if (!employeeResult.ok) {
+      expect(employeeResult.error.message).toContain("EMP-1");
+      expect(employeeResult.error.message).not.toContain("123-45-6789");
+      expect(employeeResult.error.message).not.toContain("{");
+    }
+
+    const duplicateProject = structuredClone(FIXTURE_DATA);
+    duplicateProject.projects.push(structuredClone(duplicateProject.projects[0]!));
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicateProject).ok).toBe(false);
+
+    const missingProjectId = structuredClone(FIXTURE_DATA);
+    delete (missingProjectId.time_entries[0] as { project_id?: string }).project_id;
+    expect(InMemoryInvoicingStore.fromWorkspaceData(missingProjectId).ok).toBe(false);
+
+    const duplicateTime = structuredClone(FIXTURE_DATA);
+    duplicateTime.time_entries.push(structuredClone(duplicateTime.time_entries[0]!));
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicateTime).ok).toBe(false);
+
+    const missingCategory = structuredClone(FIXTURE_DATA);
+    delete (missingCategory.expenses[0] as { category?: string }).category;
+    expect(InMemoryInvoicingStore.fromWorkspaceData(missingCategory).ok).toBe(false);
+
+    const duplicateExpense = structuredClone(FIXTURE_DATA);
+    duplicateExpense.expenses.push(structuredClone(duplicateExpense.expenses[0]!));
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicateExpense).ok).toBe(false);
+
+    const nullInvoice = structuredClone(FIXTURE_DATA);
+    nullInvoice.invoices = [null as unknown as Invoice];
+    expect(InMemoryInvoicingStore.fromWorkspaceData(nullInvoice).ok).toBe(false);
+
+    const invoicesNotArray = structuredClone(FIXTURE_DATA) as WorkspaceData & {
+      invoices: unknown;
+    };
+    invoicesNotArray.invoices = { id: "INV-1" };
+    expect(InMemoryInvoicingStore.fromWorkspaceData(invoicesNotArray).ok).toBe(false);
+
+    const incompleteDraft = structuredClone(FIXTURE_DATA);
+    incompleteDraft.invoices = [
+      {
+        id: "INV-9",
+        status: "draft",
+        project_id: "PRJ-A",
+        client_id: "CL-100",
+        invoice_date: "2026-04-14"
+      } as Invoice
+    ];
+    expect(InMemoryInvoicingStore.fromWorkspaceData(incompleteDraft).ok).toBe(false);
+
+    const negativeBilled = structuredClone(FIXTURE_DATA);
+    const fixedFee = negativeBilled.projects.find((project) => project.id === "PRJ-B");
+    if (fixedFee && fixedFee.contract_type === "fixed_fee") {
+      fixedFee.billed_to_date = -2500;
+    }
+    expect(InMemoryInvoicingStore.fromWorkspaceData(negativeBilled).ok).toBe(false);
+
+    const mismatchedBilled = structuredClone(FIXTURE_DATA);
+    const mismatched = mismatchedBilled.projects.find((project) => project.id === "PRJ-B");
+    if (mismatched && mismatched.contract_type === "fixed_fee") {
+      mismatched.billed_to_date = 29000;
+    }
+    const mismatchedResult = InMemoryInvoicingStore.fromWorkspaceData(mismatchedBilled);
+    expect(mismatchedResult.ok).toBe(false);
+    if (!mismatchedResult.ok) {
+      expect(mismatchedResult.error.message).toContain("billed_to_date");
+    }
+  });
+
+  it("allocates distinct invoice ids above Number.MAX_SAFE_INTEGER", () => {
+    const data = structuredClone(FIXTURE_DATA);
+    data.invoices![0]!.id = "INV-9007199254740993";
+    const result = InMemoryInvoicingStore.fromWorkspaceData(data);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.allocateNextInvoiceId()).toBe("INV-9007199254740994");
+    expect(result.data.allocateNextInvoiceId()).toBe("INV-9007199254740995");
+  });
+
   it("allocates sequential invoice IDs starting after the highest existing INV-<N>", () => {
     const result = InMemoryInvoicingStore.fromWorkspaceData(FIXTURE_DATA);
     if (!result.ok) throw new Error("expected ok");
