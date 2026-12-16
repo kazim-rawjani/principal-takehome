@@ -245,3 +245,31 @@ Session activity for AI-assisted work and notable manual edits / user prompts.
 - Integrated Option A clarification into `specs/001-draft-invoice/spec.md` (`Clarifications`, `US4/AC3`, `FR-008`, `Key Entities`) and re-validated `specs/001-draft-invoice/checklists/requirements.md` (16/16 passing, 0 regressions).
 - Expanded `tests/scenarios/fixtures/retainer-variants.json`, `tests/scenarios/draft-scenarios.test.ts`, and `tests/unit/draft-invoice-service.test.ts` to verify exact cent-level money breakdowns when `retainer_auto_apply = false` (full `PRJ-A` with Bill Max + write-downs + tax for both positive and omitted `retainer_balance`, plus positive fixed-fee progress).
 
+---
+
+## 2026-12-16 — `001-draft-invoice` review fixes (`PR #3`)
+
+### Summary
+- Closed all High and Medium findings (`H1`–`H3`, `M1`–`M6`) from [PR #1](https://github.com/kazim-rawjani/principal-takehome/pull/1) in [PR #3](https://github.com/kazim-rawjani/principal-takehome/pull/3) (tracked in `REVIEW_LOG.md`; Low items `L1`–`L2` intentionally left open):
+  - Hardened workspace load validation in `src/store/in-memory-store.ts` (`invoices` schema, non-empty expense `category`, duplicate ID rejection for clients/projects/employees/time entries/expenses, `billed_to_date` sync with `roundPercentOfAmount`, `bigint` invoice ID sequence counter, and non-serializing error messages).
+  - Enforced valid `billing_period` guards in `DraftInvoiceService.listDrafts` / `getDraft`, kept labor lines non-taxable when `tax.applies_to` excludes `"labor"`, added `roundPercentOfAmount` unit tests, and upgraded `vitest` to `^5.1.2` (`0` audit vulnerabilities).
+
+---
+
+## 2026-12-16 — Feature `002-post-invoice` full Spec Kit lifecycle (`PR #4`)
+
+### User prompt (summary)
+- Run the full Spec Kit workflow (`/speckit-specify` → `/speckit-clarify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-analyze` → `/speckit-implement` → `/speckit-converge`) for **Post an Invoice**: produce balanced double-entry journal entries against `chart_of_accounts`, transition drafts to `posted`, enforce open accounting period rules, and prove cross-ledger money/number reconciliation.
+
+### Clarifications resolved (`Q11`–`Q13`, synced to `ASSUMPTIONS.md`)
+1. **Negative-total fixed-fee credits (`PRJ-B` `-$2,500.00`)**: Debit `4000` (Fee Revenue - Labor) and Credit `2300` (Unapplied Client Credits) rather than driving `1200` (AR) negative.
+2. **Line-level write-downs**: Post printed net amounts to `4000` and `4100`, reserving `4900` (Billing Adjustments) strictly for Bill Max overage adjustments.
+3. **Post-time recalculation**: Recalculate saved drafts against live store state when posting (handling sequential shared-retainer consumption) and reject with `EMPTY_DRAFT` if zero billable lines remain.
+
+### AI actions
+- Generated `specs/002-post-invoice/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/post-invoice-service.contract.md`, `quickstart.md`, `tasks.md`, `checklists/requirements.md` 16/16 passing) and resolved analysis findings (`I1`, `U1`, `C1`) before implementation.
+- Implemented `src/services/journal-builder-service.ts` (`buildPostingJournalEntries`, `verifyJournalEntryBalanced`, `verifyTrialBalance`, `verifyPostedInvoiceReconciliation`), `src/services/post-invoice-service.ts` (`postInvoice`, `getInvoice`, `listJournalEntries`), store extensions (`accounting_periods`, `chart_of_accounts`, `journal_entries`, atomic `commitPostedInvoice`), and engine/CLI wiring (`post`, `get-invoice`, `list-journals`, batch `run`).
+- Ran `/speckit-converge` → closed 3 partial gaps (`T032`–`T034`: exact 2 dp cent check in `verifyJournalEntryBalanced`, `voided` & closed-default-`invoice_date` tests, `runCli` JSDoc) → re-ran `/speckit-converge` (**Converged**, 0 findings).
+- Verified `npm run typecheck`, `npm run build`, `npm test` (**12 test files, 99 tests passing**, including `PRJ-A` + `PRJ-B` `$5,748.29` trial balance, shared-retainer, mixed fixed-fee, zero-total edge cases, and `p99 < 200 ms` performance gate), and merged [PR #4](https://github.com/kazim-rawjani/principal-takehome/pull/4) into `master` (followed by `DESIGN.md`).
+
+
