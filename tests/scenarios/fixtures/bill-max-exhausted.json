@@ -1,0 +1,52 @@
+{
+  "meta": {
+    "today": "2026-04-14",
+    "currency": "USD"
+  },
+  "tax": {
+    "rate_pct": 8.25,
+    "applies_to": ["expense"]
+  },
+  "client": {
+    "id": "CL-CAP",
+    "name": "Capped Studio Client",
+    "retainer_balance": 0,
+    "retainer_auto_apply": false
+  },
+  "employees": [
+    { "id": "EMP-1", "name": "A. Rivera", "bill_rate": 150.00 }
+  ],
+  "projects": [
+    {
+      "id": "PRJ-EXHAUSTED",
+      "name": "Exhausted Cap Project",
+      "client_id": "CL-CAP",
+      "contract_type": "hourly",
+      "bill_max": { "amount": 5000.00, "applies_to": "labor" },
+      "labor_billed_to_date": 5000.00
+    }
+  ],
+  "time_entries": [
+    {
+      "id": "TE-CAP-1",
+      "date": "2026-04-04",
+      "project_id": "PRJ-EXHAUSTED",
+      "employee_id": "EMP-1",
+      "hours": 2.0,
+      "description": "Additional site coordination",
+      "status": "unbilled"
+    }
+  ],
+  "expenses": [
+    {
+      "id": "EX-CAP-1",
+      "date": "2026-04-05",
+      "project_id": "PRJ-EXHAUSTED",
+      "category": "printing",
+      "cost": 100.00,
+      "markup_pct": 10,
+      "status": "unbilled"
+    }
+  ],
+  "invoices": []
+}

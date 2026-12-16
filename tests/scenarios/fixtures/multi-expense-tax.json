@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "today": "2026-04-14",
+    "currency": "USD"
+  },
+  "tax": {
+    "rate_pct": 8.25,
+    "applies_to": ["expense"]
+  },
+  "client": {
+    "id": "CL-TAX",
+    "name": "Precision Tax Client",
+    "retainer_balance": 0,
+    "retainer_auto_apply": false
+  },
+  "employees": [
+    { "id": "EMP-1", "name": "A. Rivera", "bill_rate": 150.00 }
+  ],
+  "projects": [
+    {
+      "id": "PRJ-TAX",
+      "name": "Multi-Expense Tax Rounding Study",
+      "client_id": "CL-TAX",
+      "contract_type": "hourly",
+      "labor_billed_to_date": 0
+    }
+  ],
+  "time_entries": [
+    {
+      "id": "TE-TAX-1",
+      "date": "2026-04-05",
+      "project_id": "PRJ-TAX",
+      "employee_id": "EMP-1",
+      "hours": 1,
+      "description": "Coordination",
+      "status": "unbilled"
+    }
+  ],
+  "expenses": [
+    { "id": "EX-TAX-1", "date": "2026-04-01", "project_id": "PRJ-TAX", "category": "supplies", "cost": 10.00, "markup_pct": 0, "status": "unbilled" },
+    { "id": "EX-TAX-2", "date": "2026-04-02", "project_id": "PRJ-TAX", "category": "supplies", "cost": 10.00, "markup_pct": 0, "status": "unbilled" },
+    { "id": "EX-TAX-3", "date": "2026-04-03", "project_id": "PRJ-TAX", "category": "supplies", "cost": 10.00, "markup_pct": 0, "status": "unbilled" }
+  ],
+  "invoices": []
+}
