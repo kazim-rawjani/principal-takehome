@@ -1,0 +1,47 @@
+{
+  "meta": {
+    "today": "2026-04-14",
+    "currency": "USD"
+  },
+  "accounting_periods": [
+    { "period": "2026-03", "start": "2026-03-01", "end": "2026-03-31", "status": "closed" },
+    { "period": "2026-04", "start": "2026-04-01", "end": "2026-04-30", "status": "open" }
+  ],
+  "chart_of_accounts": [
+    { "number": "1100", "name": "Cash", "type": "asset" },
+    { "number": "1200", "name": "Accounts Receivable", "type": "asset" },
+    { "number": "2100", "name": "Sales Tax Payable", "type": "liability" },
+    { "number": "2200", "name": "Client Retainers", "type": "liability" },
+    { "number": "2300", "name": "Unapplied Client Credits", "type": "liability" },
+    { "number": "4000", "name": "Fee Revenue - Labor", "type": "revenue" },
+    { "number": "4100", "name": "Reimbursable Expense Revenue", "type": "revenue" },
+    { "number": "4900", "name": "Billing Adjustments", "type": "contra_revenue" },
+    { "number": "6100", "name": "Merchant Fees", "type": "expense" }
+  ],
+  "tax": {
+    "rate_pct": 8.25,
+    "applies_to": ["expense"]
+  },
+  "client": {
+    "id": "CL-SHARED",
+    "name": "Shared Retainer Architects",
+    "retainer_balance": 500.00,
+    "retainer_auto_apply": true
+  },
+  "employees": [
+    { "id": "EMP-1", "name": "A. Rivera", "bill_rate": 100.00 }
+  ],
+  "projects": [
+    { "id": "PRJ-S1", "name": "Phase 1 Study", "client_id": "CL-SHARED", "contract_type": "hourly", "labor_billed_to_date": 0 },
+    { "id": "PRJ-S2", "name": "Phase 2 Design", "client_id": "CL-SHARED", "contract_type": "hourly", "labor_billed_to_date": 0 },
+    { "id": "PRJ-S3", "name": "Phase 3 Review", "client_id": "CL-SHARED", "contract_type": "hourly", "labor_billed_to_date": 0 }
+  ],
+  "time_entries": [
+    { "id": "TE-S1", "date": "2026-04-03", "project_id": "PRJ-S1", "employee_id": "EMP-1", "hours": 3.0, "description": "Study work", "status": "unbilled" },
+    { "id": "TE-S2", "date": "2026-04-04", "project_id": "PRJ-S2", "employee_id": "EMP-1", "hours": 4.0, "description": "Design work", "status": "unbilled" },
+    { "id": "TE-S3", "date": "2026-04-05", "project_id": "PRJ-S3", "employee_id": "EMP-1", "hours": 2.0, "description": "Review work", "status": "unbilled" }
+  ],
+  "expenses": [],
+  "invoices": [],
+  "journal_entries": []
+}

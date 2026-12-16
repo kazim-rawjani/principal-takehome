@@ -8,10 +8,15 @@
  */
 
 import type {
+  Account,
+  AccountingPeriod,
   Client,
   Employee,
   Expense,
   Invoice,
+  IsoDate,
+  JournalEntry,
+  PostInvoiceCommitPayload,
   Project,
   TaxConfig,
   TimeEntry,
@@ -64,4 +69,35 @@ export interface InvoicingStore {
 
   /** Looks up any invoice (draft, posted, or voided) by ID. */
   getInvoiceById(invoiceId: string): Invoice | undefined;
+
+  /** Returns all configured accounting periods. */
+  getAccountingPeriods(): AccountingPeriod[];
+
+  /**
+   * Finds the accounting period whose inclusive `[start, end]` range contains `date`,
+   * or returns `undefined` if no configured period covers `date`.
+   */
+  findAccountingPeriodForDate(date: IsoDate): AccountingPeriod | undefined;
+
+  /** Returns all configured accounts in the chart of accounts. */
+  getChartOfAccounts(): Account[];
+
+  /** Looks up an account in the chart of accounts by account number. */
+  getAccountByNumber(accountNumber: string): Account | undefined;
+
+  /**
+   * Lists journal entries in deterministic ledger insertion order, optionally
+   * filtered by `source` invoice identifier.
+   */
+  listJournalEntries(source?: string): JournalEntry[];
+
+  /** Returns `true` if a journal entry with the given ID already exists in the ledger. */
+  hasJournalEntryId(journalEntryId: string): boolean;
+
+  /**
+   * Atomically commits a finalized `posted` invoice, its balanced journal entries,
+   * source time-entry/expense `billed` transitions, project billed balance updates,
+   * and updated client retainer balance in a single store transaction.
+   */
+  commitPostedInvoice(commit: PostInvoiceCommitPayload): void;
 }

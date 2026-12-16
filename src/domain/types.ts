@@ -221,6 +221,30 @@ export interface DraftInvoiceSummary {
   line_count: number;
 }
 
+/** Single debit or credit line inside a double-entry general ledger journal entry. */
+export interface JournalLine {
+  /** Chart-of-accounts number (e.g., `"1200"`, `"2100"`, `"2200"`, `"2300"`, `"4000"`, `"4100"`, `"4900"`). */
+  account: string;
+  /** Non-negative 2-decimal-place debit amount; mutually exclusive with positive `credit`. */
+  debit: number;
+  /** Non-negative 2-decimal-place credit amount; mutually exclusive with positive `debit`. */
+  credit: number;
+}
+
+/** Balanced double-entry general ledger journal entry produced when posting an invoice. */
+export interface JournalEntry {
+  /** Unique deterministic journal entry ID (e.g., `"JE-1042-1"`, `"JE-1042-2"`). */
+  id: string;
+  /** ISO posting date (`YYYY-MM-DD`) belonging to an open accounting period. */
+  date: IsoDate;
+  /** Originating invoice ID (e.g., `"INV-1042"`). */
+  source: string;
+  /** Human-readable accounting memo. */
+  memo: string;
+  /** Balanced debit and credit lines (`sum(debit) === sum(credit)` in exact cents). */
+  lines: JournalLine[];
+}
+
 /**
  * Root JSON workspace container loaded into the in-memory store.
  * Accepts fixture-native singular `client` and/or multi-client `clients[]`.
@@ -237,7 +261,7 @@ export interface WorkspaceData {
   time_entries: TimeEntry[];
   expenses: Expense[];
   invoices?: Invoice[];
-  journal_entries?: unknown[];
+  journal_entries?: JournalEntry[];
   rules?: string[];
 }
 
@@ -287,8 +311,73 @@ export interface GetDraftResponse {
   invoice: Invoice;
 }
 
+/** Request DTO for posting a saved `draft` invoice into an open accounting period. */
+export interface PostInvoiceRequest {
+  /** ID of an existing `draft` invoice (e.g., `"INV-1042"`). */
+  invoice_id: string;
+  /** Optional ISO posting date (`YYYY-MM-DD`); defaults to `draft.invoice_date`. */
+  posting_date?: IsoDate;
+}
+
+/** Response payload for `postInvoice`. */
+export interface PostInvoiceResponse {
+  /** Finalized, frozen invoice transitioned to `status: "posted"`. */
+  invoice: Invoice;
+  /** Newly generated balanced journal entries (`0`, `1`, or `2` entries). */
+  journal_entries: JournalEntry[];
+}
+
+/** Request DTO for retrieving any invoice (`draft`, `posted`, or `voided`) by ID. */
+export interface GetInvoiceRequest {
+  invoice_id: string;
+}
+
+/** Response payload for `getInvoice`. */
+export interface GetInvoiceResponse {
+  invoice: Invoice;
+}
+
+/** Request DTO for listing ledger journal entries (all or filtered by `source`). */
+export interface ListJournalEntriesRequest {
+  source?: string;
+}
+
+/** Response payload for `listJournalEntries`. */
+export interface ListJournalEntriesResponse {
+  journal_entries: JournalEntry[];
+}
+
+/** Hourly project balance update committed atomically when posting an hourly invoice. */
+export interface HourlyProjectPostUpdate {
+  projectId: string;
+  newLaborBilledToDate: number;
+  historyEntry?: BilledHistoryEntry;
+}
+
+/** Fixed-fee project progress update committed atomically when posting a fixed-fee line. */
+export interface FixedFeeProjectPostUpdate {
+  projectId: string;
+  newPercentCompleteBilled: number;
+  newBilledToDate: number;
+}
+
+/** Atomic commit payload passed to `InvoicingStore.commitPostedInvoice`. */
+export interface PostInvoiceCommitPayload {
+  postedInvoice: Invoice;
+  journalEntries: JournalEntry[];
+  billedTimeEntryIds: string[];
+  billedExpenseIds: string[];
+  clientId: string;
+  newClientRetainerBalance: number;
+  hourlyProjectUpdate?: HourlyProjectPostUpdate;
+  fixedFeeProjectUpdate?: FixedFeeProjectPostUpdate;
+}
+
 /** Command item accepted by the CLI batch `run` command. */
 export type CliBatchCommand =
   | { command: "draft"; payload: DraftInvoiceRequest }
   | { command: "list-drafts"; payload?: ListDraftsRequest }
-  | { command: "get-draft"; payload: GetDraftRequest };
+  | { command: "get-draft"; payload: GetDraftRequest }
+  | { command: "post"; payload: PostInvoiceRequest }
+  | { command: "get-invoice"; payload: GetInvoiceRequest }
+  | { command: "list-journals"; payload?: ListJournalEntriesRequest };

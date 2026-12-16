@@ -25,7 +25,7 @@ remain in `fixture.json` → `rules`.
 |----|------------|
 | A13 | **Money rounds to 2 decimal places** (half-up), quantum `$0.01` (constitution II v2.0.0). Printed invoice math must still satisfy: total = sum(lines) + tax. |
 | A14 | **Line pecking order and write-down formulae** are as documented in the subsections below (Q3). |
-| A15 | **Bill Max / NTE on PRJ-A (Q2-c):** compute and show **full labor lines**; amount of labor above remaining bill max appears as a **Billing Adjustments (`4900`) line labeled as overage**; expenses remain outside the cap. Net client labor after the overage adjustment respects the NTE for amount due. |
+| A15 | **Bill Max / NTE on PRJ-A (Q2-c):** compute and show **full labor lines**; amount of labor above remaining bill max appears as a **Billing Adjustments (`4900`) line labeled as overage**; expenses remain outside the cap. Net client labor after the overage adjustment respects the NTE for amount due. Line-level write-downs (`TE-0406`, `EX-0402`) post directly at their printed net line amounts to `4000` / `4100` (reserving `4900` strictly for Bill Max overages so printed lines reconcile 1-to-1 with GL revenue accounts). |
 
 ### Pecking order (per billable line)
 
@@ -102,7 +102,7 @@ Derived from fixture shapes:
 | ID | Assumption |
 |----|------------|
 | A8 | PRJ-B `%` is as-of `percent_complete_set_by` (2026-04-13); project row is authoritative. |
-| A9 | If `percent_complete_current < percent_complete_billed`, draft a **credit / negative fixed-fee line** so billed aligns to current % (e.g. (60−55)% × $50,000 = **$2,500** credit); post journals accordingly; then set billed % / billed-to-date to current. |
+| A9 | If `percent_complete_current < percent_complete_billed`, draft a **credit / negative fixed-fee line** so billed aligns to current % (e.g. (60−55)% × $50,000 = **$2,500** credit); post journals by **Debiting `4000` (Fee Revenue - Labor)** to reverse prior fee revenue and **Crediting `2300` (Unapplied Client Credits)** for any negative invoice total (avoiding negative `1200` Accounts Receivable); then set billed % / billed-to-date to current. |
 | A2 | Currency code configurable; **no FX**. |
 
 ---
@@ -152,3 +152,6 @@ Derived from fixture shapes:
 | Q8 | Follow README: no payment flows in MVP; post/void journals only. |
 | Q9 | Auto-close on configured close day (assumption A19). |
 | Q10 | README slice first; defer extras. |
+| Q11 | Negative-total fixed-fee credit invoices (`PRJ-B` `-$2,500.00`) post **Dr `4000` (Fee Revenue - Labor) / Cr `2300` (Unapplied Client Credits)** (assumption A9, `002-post-invoice` clarification). |
+| Q12 | Line-level write-downs (`TE-0406`, `EX-0402`) post at printed net line amounts to `4000` (`$1,212.50`) and `4100` (`$255.20`), reserving `4900` (`$612.50` Dr) strictly for Bill Max overage adjustments (assumption A15, `002-post-invoice` clarification). |
+| Q13 | Posting recalculates saved drafts against live state at post time (handling sequential shared-retainer consumption across projects) and commits those reconciled figures, rejecting only if zero billable lines remain (`002-post-invoice` clarification). |

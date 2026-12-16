@@ -14,7 +14,10 @@ import type {
   CliBatchCommand,
   DraftInvoiceRequest,
   GetDraftRequest,
+  GetInvoiceRequest,
   ListDraftsRequest,
+  ListJournalEntriesRequest,
+  PostInvoiceRequest,
   WorkspaceData
 } from "../domain/types.js";
 import { InvoicingEngine } from "../services/invoicing-engine.js";
@@ -35,7 +38,7 @@ function parseArgs(argv: readonly string[]): ServiceResult<ParsedArgs> {
   if (argv.length === 0) {
     return err(
       "INVALID_INPUT",
-      "Usage: cli <draft|list-drafts|get-draft|run> [--fixture <path>] [--input <json>]"
+      "Usage: cli <draft|list-drafts|get-draft|post|get-invoice|list-journals|run> [--fixture <path>] [--input <json>]"
     );
   }
 
@@ -81,17 +84,26 @@ function dispatchSingleCommand(
       );
     case "get-draft":
       return engine.getDraft(payload as GetDraftRequest);
+    case "post":
+      return engine.postInvoice(payload as PostInvoiceRequest);
+    case "get-invoice":
+      return engine.getInvoice(payload as GetInvoiceRequest);
+    case "list-journals":
+      return engine.listJournalEntries(
+        payload === undefined ? undefined : (payload as ListJournalEntriesRequest)
+      );
     default:
       return err(
         "INVALID_INPUT",
-        `Unknown command "${command}". Supported commands: draft, list-drafts, get-draft, run.`
+        `Unknown command "${command}". Supported commands: draft, list-drafts, get-draft, post, get-invoice, list-journals, run.`
       );
   }
 }
 
 /**
- * Executes a CLI command (`draft`, `list-drafts`, `get-draft`, or stateful
- * batch `run`) against an in-memory `InvoicingEngine` loaded from `--fixture`.
+ * Executes a CLI command (`draft`, `list-drafts`, `get-draft`, `post`,
+ * `get-invoice`, `list-journals`, or stateful batch `run`) against an
+ * in-memory `InvoicingEngine` loaded from `--fixture`.
  *
  * @param argv - CLI arguments excluding node executable and script path.
  * @param stdinText - Optional JSON payload piped via stdin when `--input` is omitted.
@@ -133,7 +145,8 @@ export function runCli(
   const rawPayload = inputJson ?? stdinText.trim();
   let parsedPayload: unknown;
   if (rawPayload.length === 0) {
-    parsedPayload = command === "list-drafts" ? {} : undefined;
+    parsedPayload =
+      command === "list-drafts" || command === "list-journals" ? {} : undefined;
   } else {
     try {
       parsedPayload = JSON.parse(rawPayload) as unknown;

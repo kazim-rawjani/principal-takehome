@@ -16,7 +16,13 @@ export type EngineErrorCode =
   | "EMPLOYEE_NOT_FOUND"
   | "DRAFT_NOT_FOUND"
   | "INVOICE_NOT_DRAFT"
-  | "INVALID_WORKSPACE_DATA";
+  | "INVALID_WORKSPACE_DATA"
+  | "INVOICE_NOT_FOUND"
+  | "ACCOUNTING_PERIOD_CLOSED"
+  | "ACCOUNTING_PERIOD_NOT_FOUND"
+  | "ACCOUNT_NOT_FOUND"
+  | "EMPTY_DRAFT"
+  | "JOURNAL_ENTRY_CONFLICT";
 
 /** Structured error object returned inside a failed `ServiceResult`. */
 export interface EngineError {

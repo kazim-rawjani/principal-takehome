@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "today": "2026-04-14",
+    "currency": "USD"
+  },
+  "accounting_periods": [
+    { "period": "2026-03", "start": "2026-03-01", "end": "2026-03-31", "status": "closed" },
+    { "period": "2026-04", "start": "2026-04-01", "end": "2026-04-30", "status": "open" }
+  ],
+  "chart_of_accounts": [
+    { "number": "1100", "name": "Cash", "type": "asset" },
+    { "number": "1200", "name": "Accounts Receivable", "type": "asset" },
+    { "number": "2100", "name": "Sales Tax Payable", "type": "liability" },
+    { "number": "2200", "name": "Client Retainers", "type": "liability" },
+    { "number": "2300", "name": "Unapplied Client Credits", "type": "liability" },
+    { "number": "4000", "name": "Fee Revenue - Labor", "type": "revenue" },
+    { "number": "4100", "name": "Reimbursable Expense Revenue", "type": "revenue" },
+    { "number": "4900", "name": "Billing Adjustments", "type": "contra_revenue" },
+    { "number": "6100", "name": "Merchant Fees", "type": "expense" }
+  ],
+  "tax": {
+    "rate_pct": 8.25,
+    "applies_to": ["expense"]
+  },
+  "clients": [
+    { "id": "CL-POS", "name": "Positive Fixed-Fee Client", "retainer_balance": 500.00, "retainer_auto_apply": true },
+    { "id": "CL-MIX-NEG", "name": "Mixed Credit Net Negative Client", "retainer_balance": 500.00, "retainer_auto_apply": true },
+    { "id": "CL-MIX-POS", "name": "Mixed Credit Net Positive Client", "retainer_balance": 50.00, "retainer_auto_apply": true }
+  ],
+  "employees": [
+    { "id": "EMP-1", "name": "A. Rivera", "bill_rate": 150.00 }
+  ],
+  "projects": [
+    {
+      "id": "PRJ-FF-POS",
+      "name": "Positive Progress Project",
+      "client_id": "CL-POS",
+      "contract_type": "fixed_fee",
+      "fee": 50000.00,
+      "percent_complete_billed": 60,
+      "billed_to_date": 30000.00,
+      "percent_complete_current": 75
+    },
+    {
+      "id": "PRJ-FF-MIX-NEG",
+      "name": "Mixed Credit Net Negative Project",
+      "client_id": "CL-MIX-NEG",
+      "contract_type": "fixed_fee",
+      "fee": 50000.00,
+      "percent_complete_billed": 60,
+      "billed_to_date": 30000.00,
+      "percent_complete_current": 55
+    },
+    {
+      "id": "PRJ-FF-MIX-POS",
+      "name": "Mixed Credit Net Positive Project",
+      "client_id": "CL-MIX-POS",
+      "contract_type": "fixed_fee",
+      "fee": 10000.00,
+      "percent_complete_billed": 50,
+      "billed_to_date": 5000.00,
+      "percent_complete_current": 49
+    }
+  ],
+  "time_entries": [],
+  "expenses": [
+    { "id": "EX-MN-1", "date": "2026-04-05", "project_id": "PRJ-FF-MIX-NEG", "category": "printing", "cost": 200.00, "markup_pct": 0, "status": "unbilled" },
+    { "id": "EX-MP-1", "date": "2026-04-06", "project_id": "PRJ-FF-MIX-POS", "category": "travel", "cost": 200.00, "markup_pct": 0, "status": "unbilled" }
+  ],
+  "invoices": [],
+  "journal_entries": []
+}
