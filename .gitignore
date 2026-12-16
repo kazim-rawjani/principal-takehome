@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build & coverage outputs
+dist/
+build/
+coverage/
+
+# Logs & environment
+*.log
+.env*
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
