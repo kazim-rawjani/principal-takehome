@@ -12,17 +12,25 @@ import type {
   DraftInvoiceRequest,
   GetDraftRequest,
   GetDraftResponse,
+  GetInvoiceRequest,
+  GetInvoiceResponse,
   ListDraftsRequest,
   ListDraftsResponse,
+  ListJournalEntriesRequest,
+  ListJournalEntriesResponse,
+  PostInvoiceRequest,
+  PostInvoiceResponse,
   WorkspaceData
 } from "../domain/types.js";
 import { InMemoryInvoicingStore } from "../store/in-memory-store.js";
 import type { InvoicingStore } from "../store/invoicing-store.js";
 import { DraftInvoiceService } from "./draft-invoice-service.js";
+import { PostInvoiceService } from "./post-invoice-service.js";
 
 /** Primary public entry point for the Ledgerline Invoicing Engine. */
 export class InvoicingEngine {
   private readonly draftService: DraftInvoiceService;
+  private readonly postService: PostInvoiceService;
 
   /**
    * Initializes an `InvoicingEngine` over any `InvoicingStore` implementation.
@@ -31,6 +39,7 @@ export class InvoicingEngine {
    */
   public constructor(private readonly store: InvoicingStore) {
     this.draftService = new DraftInvoiceService(store);
+    this.postService = new PostInvoiceService(store, this.draftService);
   }
 
   /**
@@ -83,5 +92,46 @@ export class InvoicingEngine {
    */
   public getDraft(request: GetDraftRequest): ServiceResult<GetDraftResponse> {
     return this.draftService.getDraft(request);
+  }
+
+  /**
+   * Posts a saved `draft` invoice into an open accounting period, producing
+   * balanced double-entry journal entries against the chart of accounts and
+   * atomically updating invoice, source entry, project, and client balances.
+   *
+   * @param request - Posting request specifying `invoice_id` and optional `posting_date`.
+   * @returns `ServiceResult<PostInvoiceResponse>`.
+   */
+  public postInvoice(
+    request: PostInvoiceRequest
+  ): ServiceResult<PostInvoiceResponse> {
+    return this.postService.postInvoice(request);
+  }
+
+  /**
+   * Retrieves any invoice (`draft`, `posted`, or `voided`) by ID.
+   * Posted and voided invoices return their immutable snapshot; drafts return
+   * live-recalculated figures matching `getDraft`.
+   *
+   * @param request - Lookup request specifying `invoice_id`.
+   * @returns `ServiceResult<GetInvoiceResponse>`.
+   */
+  public getInvoice(
+    request: GetInvoiceRequest
+  ): ServiceResult<GetInvoiceResponse> {
+    return this.postService.getInvoice(request);
+  }
+
+  /**
+   * Lists general ledger journal entries in deterministic ledger order,
+   * optionally filtered by `source` invoice ID.
+   *
+   * @param request - Optional filter specifying `source`.
+   * @returns `ServiceResult<ListJournalEntriesResponse>`.
+   */
+  public listJournalEntries(
+    request?: ListJournalEntriesRequest
+  ): ServiceResult<ListJournalEntriesResponse> {
+    return this.postService.listJournalEntries(request);
   }
 }

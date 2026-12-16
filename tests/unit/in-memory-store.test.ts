@@ -308,5 +308,175 @@ describe("InMemoryInvoicingStore", () => {
     const snap = store.getStateSnapshot();
     expect(snap.time_entries.find((t) => t.id === "TE-0401")?.status).toBe("billed");
     expect(snap.expenses.find((e) => e.id === "EX-0401")?.invoice_id).toBe("INV-9999");
+    expect(snap.journal_entries).toHaveLength(2);
+  });
+
+  it("loads and exposes accounting_periods, chart_of_accounts, and journal_entries with defensive cloning", () => {
+    const result = InMemoryInvoicingStore.fromWorkspaceData(FIXTURE_DATA);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const store = result.data;
+
+    expect(store.getAccountingPeriods()).toHaveLength(2);
+    expect(store.findAccountingPeriodForDate("2026-03-18")?.status).toBe("closed");
+    expect(store.findAccountingPeriodForDate("2026-04-01")?.status).toBe("open");
+    expect(store.findAccountingPeriodForDate("2026-04-30")?.status).toBe("open");
+    expect(store.findAccountingPeriodForDate("2026-05-01")).toBeUndefined();
+
+    expect(store.getChartOfAccounts()).toHaveLength(9);
+    expect(store.getAccountByNumber("2300")?.name).toBe("Unapplied Client Credits");
+    expect(store.getAccountByNumber("9999")).toBeUndefined();
+
+    expect(store.listJournalEntries()).toHaveLength(2);
+    expect(store.listJournalEntries("INV-1041")).toHaveLength(2);
+    expect(store.listJournalEntries("INV-9999")).toEqual([]);
+    expect(store.hasJournalEntryId("JE-1041-1")).toBe(true);
+    expect(store.hasJournalEntryId("JE-1042-1")).toBe(false);
+
+    // Defensive cloning check
+    const periods = store.getAccountingPeriods();
+    periods[0]!.status = "open";
+    expect(store.findAccountingPeriodForDate("2026-03-18")?.status).toBe("closed");
+  });
+
+  it("preserves backward compatibility when accounting_periods, chart_of_accounts, and journal_entries are omitted", () => {
+    const minimal = structuredClone(FIXTURE_DATA);
+    delete minimal.accounting_periods;
+    delete minimal.chart_of_accounts;
+    delete minimal.journal_entries;
+
+    const result = InMemoryInvoicingStore.fromWorkspaceData(minimal);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.getAccountingPeriods()).toEqual([]);
+    expect(result.data.getChartOfAccounts()).toEqual([]);
+    expect(result.data.listJournalEntries()).toEqual([]);
+  });
+
+  it("validates accounting_periods, chart_of_accounts, and journal_entries on workspace load", () => {
+    const overlappingPeriods = structuredClone(FIXTURE_DATA);
+    overlappingPeriods.accounting_periods = [
+      { period: "2026-03", start: "2026-03-01", end: "2026-04-05", status: "closed" },
+      { period: "2026-04", start: "2026-04-01", end: "2026-04-30", status: "open" }
+    ];
+    expect(InMemoryInvoicingStore.fromWorkspaceData(overlappingPeriods).ok).toBe(false);
+
+    const duplicatePeriod = structuredClone(FIXTURE_DATA);
+    duplicatePeriod.accounting_periods = [
+      { period: "2026-04", start: "2026-04-01", end: "2026-04-15", status: "open" },
+      { period: "2026-04", start: "2026-04-16", end: "2026-04-30", status: "open" }
+    ];
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicatePeriod).ok).toBe(false);
+
+    const duplicateAccount = structuredClone(FIXTURE_DATA);
+    duplicateAccount.chart_of_accounts!.push({
+      number: "1200",
+      name: "Duplicate AR",
+      type: "asset"
+    });
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicateAccount).ok).toBe(false);
+
+    const unbalancedJournal = structuredClone(FIXTURE_DATA);
+    unbalancedJournal.journal_entries![0]!.lines[0]!.debit = 1059.55;
+    expect(InMemoryInvoicingStore.fromWorkspaceData(unbalancedJournal).ok).toBe(false);
+
+    const duplicateJournalId = structuredClone(FIXTURE_DATA);
+    duplicateJournalId.journal_entries!.push(
+      structuredClone(duplicateJournalId.journal_entries![0]!)
+    );
+    expect(InMemoryInvoicingStore.fromWorkspaceData(duplicateJournalId).ok).toBe(false);
+
+    const unknownJournalAccount = structuredClone(FIXTURE_DATA);
+    unknownJournalAccount.journal_entries![0]!.lines[0]!.account = "9999";
+    const unknownAcctRes = InMemoryInvoicingStore.fromWorkspaceData(unknownJournalAccount);
+    expect(unknownAcctRes.ok).toBe(false);
+    if (!unknownAcctRes.ok) {
+      expect(unknownAcctRes.error.code).toBe("INVALID_WORKSPACE_DATA");
+    }
+
+    const subCentJournal = structuredClone(FIXTURE_DATA);
+    subCentJournal.journal_entries![1]!.lines[0]!.debit = 200.005;
+    subCentJournal.journal_entries![1]!.lines[1]!.credit = 200.005;
+    expect(InMemoryInvoicingStore.fromWorkspaceData(subCentJournal).ok).toBe(false);
+  });
+
+  it("commits posted invoices atomically via commitPostedInvoice and aborts with zero mutation on precondition failure", () => {
+    const result = InMemoryInvoicingStore.fromWorkspaceData(FIXTURE_DATA);
+    if (!result.ok) throw new Error("expected ok");
+    const store = result.data;
+
+    const draft = makeDraft(store.allocateNextInvoiceId(), "PRJ-A");
+    store.saveOrReplaceProjectDraft(draft);
+
+    // Atomic abort on duplicate journal entry ID: nothing should change
+    const beforeFail = store.getStateSnapshot();
+    expect(() =>
+      store.commitPostedInvoice({
+        postedInvoice: { ...draft, status: "posted" },
+        journalEntries: [
+          {
+            id: "JE-1041-1",
+            date: "2026-04-14",
+            source: draft.id,
+            memo: "Duplicate JE",
+            lines: [
+              { account: "1200", debit: 50, credit: 0 },
+              { account: "4000", debit: 0, credit: 50 }
+            ]
+          }
+        ],
+        billedTimeEntryIds: ["TE-0401"],
+        billedExpenseIds: ["EX-0401"],
+        clientId: "CL-100",
+        newClientRetainerBalance: 450,
+        hourlyProjectUpdate: {
+          projectId: "PRJ-A",
+          newLaborBilledToDate: 9450,
+          historyEntry: { invoice_id: draft.id, labor: 50 }
+        }
+      })
+    ).toThrow(/duplicate journal entry/i);
+    expect(store.getStateSnapshot()).toEqual(beforeFail);
+
+    // Valid atomic commit updates invoice, journals, source entries, project, and client together
+    store.commitPostedInvoice({
+      postedInvoice: { ...draft, status: "posted" },
+      journalEntries: [
+        {
+          id: "JE-1042-1",
+          date: "2026-04-14",
+          source: draft.id,
+          memo: `Post invoice ${draft.id}`,
+          lines: [
+            { account: "1200", debit: 94, credit: 0 },
+            { account: "4000", debit: 0, credit: 50 },
+            { account: "4100", debit: 0, credit: 44 }
+          ]
+        }
+      ],
+      billedTimeEntryIds: ["TE-0401"],
+      billedExpenseIds: ["EX-0401"],
+      clientId: "CL-100",
+      newClientRetainerBalance: 406,
+      hourlyProjectUpdate: {
+        projectId: "PRJ-A",
+        newLaborBilledToDate: 9450,
+        historyEntry: { invoice_id: draft.id, labor: 50 }
+      }
+    });
+
+    expect(store.getInvoiceById(draft.id)?.status).toBe("posted");
+    expect(store.listDraftInvoices()).toEqual([]);
+    expect(store.listJournalEntries(draft.id)).toHaveLength(1);
+    expect(store.hasJournalEntryId("JE-1042-1")).toBe(true);
+    expect(store.getClientById("CL-100")?.retainer_balance).toBe(406);
+    const prjA = store.getProjectById("PRJ-A");
+    expect(prjA?.contract_type === "hourly" && prjA.labor_billed_to_date).toBe(9450);
+    expect(
+      store.getTimeEntriesByProject("PRJ-A").find((t) => t.id === "TE-0401")
+    ).toMatchObject({ status: "billed", invoice_id: draft.id });
+    expect(
+      store.getExpensesByProject("PRJ-A").find((e) => e.id === "EX-0401")
+    ).toMatchObject({ status: "billed", invoice_id: draft.id });
   });
 });

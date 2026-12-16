@@ -10,4 +10,6 @@ export * from "./store/invoicing-store.js";
 export * from "./store/in-memory-store.js";
 export * from "./services/line-pricing-service.js";
 export * from "./services/draft-invoice-service.js";
+export * from "./services/journal-builder-service.js";
+export * from "./services/post-invoice-service.js";
 export * from "./services/invoicing-engine.js";

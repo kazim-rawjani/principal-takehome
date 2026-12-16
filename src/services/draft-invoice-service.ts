@@ -121,7 +121,7 @@ export class DraftInvoiceService {
 
     // Compute against live store state before allocating an invoice ID so
     // validation errors and empty drafts do not consume sequence numbers.
-    const previewResult = this.computeDraftInvoice(
+    const previewResult = this.computeLiveDraftInvoice(
       request.project_id,
       billingPeriod,
       invoiceDate,
@@ -191,7 +191,7 @@ export class DraftInvoiceService {
         );
       }
 
-      const recalc = this.computeDraftInvoice(
+      const recalc = this.computeLiveDraftInvoice(
         saved.project_id,
         saved.billing_period,
         saved.invoice_date,
@@ -266,7 +266,7 @@ export class DraftInvoiceService {
       );
     }
 
-    const recalc = this.computeDraftInvoice(
+    const recalc = this.computeLiveDraftInvoice(
       found.project_id,
       found.billing_period,
       found.invoice_date,
@@ -280,10 +280,17 @@ export class DraftInvoiceService {
   }
 
   /**
-   * Pure calculation pipeline shared across `draftInvoice`, `listDrafts`, and
-   * `getDraft`. Reads live workspace state without mutating any records.
+   * Pure calculation pipeline shared across `draftInvoice`, `listDrafts`,
+   * `getDraft`, and `PostInvoiceService`. Reads live workspace state without
+   * mutating any records.
+   *
+   * @param projectId - Project identifier.
+   * @param billingPeriod - Inclusive `[start_date, end_date]` billing window.
+   * @param invoiceDate - Effective invoice or posting date (`YYYY-MM-DD`).
+   * @param invoiceId - Invoice identifier assigned to the computed draft snapshot.
+   * @returns `ServiceResult<Invoice>` with freshly recalculated lines and totals.
    */
-  private computeDraftInvoice(
+  public computeLiveDraftInvoice(
     projectId: string,
     billingPeriod: BillingPeriod,
     invoiceDate: IsoDate,

@@ -8,10 +8,15 @@
 
 import { err, ok, type ServiceResult } from "../domain/errors.js";
 import type {
+  Account,
+  AccountingPeriod,
   Client,
   Employee,
   Expense,
   Invoice,
+  IsoDate,
+  JournalEntry,
+  PostInvoiceCommitPayload,
   Project,
   TaxConfig,
   TimeEntry,
@@ -19,7 +24,7 @@ import type {
   WorkspaceMeta
 } from "../domain/types.js";
 import { isValidIsoDate } from "../lib/dates.js";
-import { amountToCents, roundPercentOfAmount } from "../lib/money.js";
+import { amountToCents, parseDecimal, roundPercentOfAmount } from "../lib/money.js";
 import type { InvoicingStore, SaveDraftResult } from "./invoicing-store.js";
 
 const INVOICE_ID_PATTERN = /^INV-(\d+)$/;
@@ -30,6 +35,13 @@ const INVOICE_LINE_KINDS = new Set([
   "expense",
   "fixed_fee",
   "overage_adjustment"
+]);
+const ACCOUNT_TYPES = new Set([
+  "asset",
+  "liability",
+  "revenue",
+  "contra_revenue",
+  "expense"
 ]);
 
 function clone<T>(value: T): T {
@@ -50,6 +62,200 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function isExactCentAmount(value: unknown): value is number {
+  if (!isNonNegativeFinite(value)) {
+    return false;
+  }
+  const dec = parseDecimal(value);
+  if (dec.scale <= 2) {
+    return true;
+  }
+  const factor = 10n ** BigInt(dec.scale - 2);
+  return dec.coef % factor === 0n;
+}
+
+function validateAccountingPeriods(periods: unknown): ServiceResult<void> {
+  if (periods === undefined) {
+    return ok(undefined);
+  }
+  if (!Array.isArray(periods)) {
+    return err(
+      "INVALID_WORKSPACE_DATA",
+      "Workspace accounting_periods must be an array when provided."
+    );
+  }
+
+  const seenPeriods = new Set<string>();
+  const validated: AccountingPeriod[] = [];
+  for (let index = 0; index < periods.length; index += 1) {
+    const period = periods[index] as AccountingPeriod | null;
+    if (
+      !period ||
+      typeof period !== "object" ||
+      !isNonEmptyString(period.period) ||
+      !isValidIsoDate(period.start) ||
+      !isValidIsoDate(period.end) ||
+      period.start > period.end ||
+      (period.status !== "open" && period.status !== "closed")
+    ) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invalid accounting period at index ${index}: check period, start, end, and status.`
+      );
+    }
+    if (seenPeriods.has(period.period)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Duplicate accounting period id ${period.period}.`
+      );
+    }
+    seenPeriods.add(period.period);
+    validated.push(period);
+  }
+
+  const sorted = [...validated].sort((a, b) => a.start.localeCompare(b.start));
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1]!;
+    const curr = sorted[i]!;
+    if (curr.start <= prev.end) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Overlapping accounting periods: ${prev.period} (${prev.start}..${prev.end}) and ${curr.period} (${curr.start}..${curr.end}).`
+      );
+    }
+  }
+
+  return ok(undefined);
+}
+
+function validateChartOfAccounts(
+  accounts: unknown
+): ServiceResult<Set<string> | undefined> {
+  if (accounts === undefined) {
+    return ok(undefined);
+  }
+  if (!Array.isArray(accounts)) {
+    return err(
+      "INVALID_WORKSPACE_DATA",
+      "Workspace chart_of_accounts must be an array when provided."
+    );
+  }
+
+  const accountNumbers = new Set<string>();
+  for (let index = 0; index < accounts.length; index += 1) {
+    const account = accounts[index] as Account | null;
+    if (
+      !account ||
+      typeof account !== "object" ||
+      !isNonEmptyString(account.number) ||
+      !isNonEmptyString(account.name) ||
+      typeof account.type !== "string" ||
+      !ACCOUNT_TYPES.has(account.type)
+    ) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invalid chart_of_accounts entry at index ${index}: check number, name, and type.`
+      );
+    }
+    if (accountNumbers.has(account.number)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Duplicate chart_of_accounts number ${account.number}.`
+      );
+    }
+    accountNumbers.add(account.number);
+  }
+
+  return ok(accountNumbers);
+}
+
+function validateJournalEntries(
+  journalEntries: unknown,
+  knownAccountNumbers: Set<string> | undefined
+): ServiceResult<void> {
+  if (journalEntries === undefined) {
+    return ok(undefined);
+  }
+  if (!Array.isArray(journalEntries)) {
+    return err(
+      "INVALID_WORKSPACE_DATA",
+      "Workspace journal_entries must be an array when provided."
+    );
+  }
+
+  const seenIds = new Set<string>();
+  for (let index = 0; index < journalEntries.length; index += 1) {
+    const entry = journalEntries[index] as JournalEntry | null;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !isNonEmptyString(entry.id) ||
+      !isValidIsoDate(entry.date) ||
+      !isNonEmptyString(entry.source) ||
+      typeof entry.memo !== "string" ||
+      !Array.isArray(entry.lines) ||
+      entry.lines.length < 2
+    ) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Invalid journal entry at index ${index}: check id, date, source, memo, and lines.`
+      );
+    }
+    if (seenIds.has(entry.id)) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Duplicate journal entry id ${entry.id}.`
+      );
+    }
+    seenIds.add(entry.id);
+
+    let totalDebitCents = 0n;
+    let totalCreditCents = 0n;
+    for (let lineIndex = 0; lineIndex < entry.lines.length; lineIndex += 1) {
+      const line = entry.lines[lineIndex];
+      if (
+        !line ||
+        typeof line !== "object" ||
+        !isNonEmptyString(line.account) ||
+        !isExactCentAmount(line.debit) ||
+        !isExactCentAmount(line.credit)
+      ) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Invalid journal line ${lineIndex} on journal entry ${entry.id}.`
+        );
+      }
+      if (knownAccountNumbers !== undefined && !knownAccountNumbers.has(line.account)) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Journal entry ${entry.id} references unknown account ${line.account}.`
+        );
+      }
+      const debitCents = amountToCents(line.debit);
+      const creditCents = amountToCents(line.credit);
+      const hasPositiveDebit = debitCents > 0n && creditCents === 0n;
+      const hasPositiveCredit = creditCents > 0n && debitCents === 0n;
+      if (!hasPositiveDebit && !hasPositiveCredit) {
+        return err(
+          "INVALID_WORKSPACE_DATA",
+          `Journal entry ${entry.id} line ${lineIndex} must have exactly one positive debit or credit amount.`
+        );
+      }
+      totalDebitCents += debitCents;
+      totalCreditCents += creditCents;
+    }
+
+    if (totalDebitCents !== totalCreditCents) {
+      return err(
+        "INVALID_WORKSPACE_DATA",
+        `Journal entry ${entry.id} is unbalanced (debits !== credits).`
+      );
+    }
+  }
+
+  return ok(undefined);
 }
 
 function clientBillingKey(client: Client): string {
@@ -421,6 +627,24 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
     return invoiceValidation;
   }
 
+  const periodValidation = validateAccountingPeriods(data.accounting_periods);
+  if (!periodValidation.ok) {
+    return periodValidation;
+  }
+
+  const coaValidation = validateChartOfAccounts(data.chart_of_accounts);
+  if (!coaValidation.ok) {
+    return coaValidation;
+  }
+
+  const journalValidation = validateJournalEntries(
+    data.journal_entries,
+    coaValidation.data
+  );
+  if (!journalValidation.ok) {
+    return journalValidation;
+  }
+
   return ok(clients);
 }
 
@@ -431,18 +655,26 @@ function validateWorkspace(data: WorkspaceData): ServiceResult<Client[]> {
 export class InMemoryInvoicingStore implements InvoicingStore {
   private readonly meta: WorkspaceMeta;
   private readonly tax: TaxConfig;
+  private readonly accountingPeriods: AccountingPeriod[];
+  private readonly chartOfAccounts: Map<string, Account>;
   private readonly clients: Map<string, Client>;
   private readonly employees: Map<string, Employee>;
   private readonly projects: Map<string, Project>;
   private readonly timeEntries: TimeEntry[];
   private readonly expenses: Expense[];
   private readonly invoices: Invoice[];
+  private readonly journalEntries: JournalEntry[];
   private readonly usedInvoiceIds: Set<string>;
+  private readonly usedJournalEntryIds: Set<string>;
   private nextInvoiceSeq: bigint;
 
   private constructor(data: WorkspaceData, normalizedClients: Client[]) {
     this.meta = clone(data.meta);
     this.tax = clone(data.tax);
+    this.accountingPeriods = clone(data.accounting_periods ?? []);
+    this.chartOfAccounts = new Map(
+      (data.chart_of_accounts ?? []).map((acct) => [acct.number, clone(acct)])
+    );
 
     this.clients = new Map(
       normalizedClients.map((c) => [
@@ -455,7 +687,9 @@ export class InMemoryInvoicingStore implements InvoicingStore {
     this.timeEntries = clone(data.time_entries);
     this.expenses = clone(data.expenses);
     this.invoices = clone(data.invoices ?? []);
+    this.journalEntries = clone(data.journal_entries ?? []);
     this.usedInvoiceIds = new Set(this.invoices.map((inv) => inv.id));
+    this.usedJournalEntryIds = new Set(this.journalEntries.map((je) => je.id));
 
     let maxSeq = 1000n;
     for (const inv of this.invoices) {
@@ -586,9 +820,162 @@ export class InMemoryInvoicingStore implements InvoicingStore {
     return invoice ? clone(invoice) : undefined;
   }
 
+  /** @inheritdoc */
+  public getAccountingPeriods(): AccountingPeriod[] {
+    return clone(this.accountingPeriods);
+  }
+
+  /** @inheritdoc */
+  public findAccountingPeriodForDate(date: IsoDate): AccountingPeriod | undefined {
+    const found = this.accountingPeriods.find(
+      (period) => date >= period.start && date <= period.end
+    );
+    return found ? clone(found) : undefined;
+  }
+
+  /** @inheritdoc */
+  public getChartOfAccounts(): Account[] {
+    return Array.from(this.chartOfAccounts.values()).map((acct) => clone(acct));
+  }
+
+  /** @inheritdoc */
+  public getAccountByNumber(accountNumber: string): Account | undefined {
+    const acct = this.chartOfAccounts.get(accountNumber);
+    return acct ? clone(acct) : undefined;
+  }
+
+  /** @inheritdoc */
+  public listJournalEntries(source?: string): JournalEntry[] {
+    const filtered =
+      source === undefined
+        ? this.journalEntries
+        : this.journalEntries.filter((je) => je.source === source);
+    return filtered.map((je) => clone(je));
+  }
+
+  /** @inheritdoc */
+  public hasJournalEntryId(journalEntryId: string): boolean {
+    return this.usedJournalEntryIds.has(journalEntryId);
+  }
+
+  /** @inheritdoc */
+  public commitPostedInvoice(commit: PostInvoiceCommitPayload): void {
+    // Phase 1: pre-validate every target reference before mutating any state so
+    // failures remain strictly atomic with zero partial updates.
+    const invoiceIndex = this.invoices.findIndex(
+      (inv) => inv.id === commit.postedInvoice.id
+    );
+    if (invoiceIndex === -1) {
+      throw new Error(`Cannot commit post: invoice "${commit.postedInvoice.id}" not found.`);
+    }
+    if (this.invoices[invoiceIndex]!.status !== "draft") {
+      throw new Error(
+        `Cannot commit post: invoice "${commit.postedInvoice.id}" is not in draft status.`
+      );
+    }
+
+    const client = this.clients.get(commit.clientId);
+    if (!client) {
+      throw new Error(`Cannot commit post: client "${commit.clientId}" not found.`);
+    }
+    if (!isNonNegativeFinite(commit.newClientRetainerBalance)) {
+      throw new Error(
+        `Cannot commit post: invalid newClientRetainerBalance ${String(commit.newClientRetainerBalance)}.`
+      );
+    }
+
+    const batchJeIds = new Set<string>();
+    for (const je of commit.journalEntries) {
+      if (this.usedJournalEntryIds.has(je.id) || batchJeIds.has(je.id)) {
+        throw new Error(`Cannot commit post: duplicate journal entry id "${je.id}".`);
+      }
+      batchJeIds.add(je.id);
+    }
+
+    const timeEntryTargets: TimeEntry[] = [];
+    for (const teId of commit.billedTimeEntryIds) {
+      const te = this.timeEntries.find((entry) => entry.id === teId);
+      if (!te) {
+        throw new Error(`Cannot commit post: time entry "${teId}" not found.`);
+      }
+      if (te.status !== "unbilled") {
+        throw new Error(`Cannot commit post: time entry "${teId}" is already billed.`);
+      }
+      timeEntryTargets.push(te);
+    }
+
+    const expenseTargets: Expense[] = [];
+    for (const exId of commit.billedExpenseIds) {
+      const ex = this.expenses.find((entry) => entry.id === exId);
+      if (!ex) {
+        throw new Error(`Cannot commit post: expense "${exId}" not found.`);
+      }
+      if (ex.status !== "unbilled") {
+        throw new Error(`Cannot commit post: expense "${exId}" is already billed.`);
+      }
+      expenseTargets.push(ex);
+    }
+
+    let hourlyProject: Project | undefined;
+    if (commit.hourlyProjectUpdate) {
+      hourlyProject = this.projects.get(commit.hourlyProjectUpdate.projectId);
+      if (!hourlyProject || hourlyProject.contract_type !== "hourly") {
+        throw new Error(
+          `Cannot commit post: hourly project "${commit.hourlyProjectUpdate.projectId}" not found.`
+        );
+      }
+    }
+
+    let fixedFeeProject: Project | undefined;
+    if (commit.fixedFeeProjectUpdate) {
+      fixedFeeProject = this.projects.get(commit.fixedFeeProjectUpdate.projectId);
+      if (!fixedFeeProject || fixedFeeProject.contract_type !== "fixed_fee") {
+        throw new Error(
+          `Cannot commit post: fixed-fee project "${commit.fixedFeeProjectUpdate.projectId}" not found.`
+        );
+      }
+    }
+
+    // Phase 2: apply all state transitions synchronously in memory.
+    this.invoices[invoiceIndex] = clone(commit.postedInvoice);
+
+    for (const je of commit.journalEntries) {
+      this.journalEntries.push(clone(je));
+      this.usedJournalEntryIds.add(je.id);
+    }
+
+    for (const te of timeEntryTargets) {
+      te.status = "billed";
+      te.invoice_id = commit.postedInvoice.id;
+    }
+
+    for (const ex of expenseTargets) {
+      ex.status = "billed";
+      ex.invoice_id = commit.postedInvoice.id;
+    }
+
+    if (commit.hourlyProjectUpdate && hourlyProject?.contract_type === "hourly") {
+      hourlyProject.labor_billed_to_date = commit.hourlyProjectUpdate.newLaborBilledToDate;
+      if (commit.hourlyProjectUpdate.historyEntry) {
+        if (!hourlyProject.billed_history) {
+          hourlyProject.billed_history = [];
+        }
+        hourlyProject.billed_history.push(clone(commit.hourlyProjectUpdate.historyEntry));
+      }
+    }
+
+    if (commit.fixedFeeProjectUpdate && fixedFeeProject?.contract_type === "fixed_fee") {
+      fixedFeeProject.percent_complete_billed =
+        commit.fixedFeeProjectUpdate.newPercentCompleteBilled;
+      fixedFeeProject.billed_to_date = commit.fixedFeeProjectUpdate.newBilledToDate;
+    }
+
+    client.retainer_balance = commit.newClientRetainerBalance;
+  }
+
   /**
-   * Returns a cloned snapshot of all invoices, time entries, expenses, projects,
-   * and clients for state inspection and non-mutation verification.
+   * Returns a cloned snapshot of all clients, projects, time entries, expenses,
+   * invoices, and journal entries for state inspection and atomicity verification.
    */
   public getStateSnapshot(): {
     clients: Client[];
@@ -596,13 +983,15 @@ export class InMemoryInvoicingStore implements InvoicingStore {
     time_entries: TimeEntry[];
     expenses: Expense[];
     invoices: Invoice[];
+    journal_entries: JournalEntry[];
   } {
     return {
       clients: Array.from(this.clients.values()).map((c) => clone(c)),
       projects: Array.from(this.projects.values()).map((p) => clone(p)),
       time_entries: clone(this.timeEntries),
       expenses: clone(this.expenses),
-      invoices: clone(this.invoices)
+      invoices: clone(this.invoices),
+      journal_entries: clone(this.journalEntries)
     };
   }
 
